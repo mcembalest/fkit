@@ -9,7 +9,8 @@
 #   fk sig [fn]           signatures: name  input -> returns
 #   fk check a b ...        check that a's return fits b's input, and so on
 #   fk new <name>           create a new function from a template
-#   fk log                  open the run log: every call, newest first, with what it made
+#   fk log                  open the run feed: every call, newest first, with what it made
+#                           (calls from before recording began are read from Claude Code's transcripts)
 #   fk why <path>           the calls that made a file
 #
 # Every call that returns a path is recorded (FK_CALLS, default ~/.local/state/fkit/calls.jsonl;
@@ -77,7 +78,7 @@ case "${1:-}" in
     done
     echo; echo "fk <function> [args] | fk log | fk why <path> | fk sig | fk check a b | fk verify | fk new <name> | fk env" ;;
   log)
-    open "$("$FK_HOME/lib/calls.py" page)" ;;
+    "$FK_HOME/lib/calls.py" backfill >/dev/null; open "$("$FK_HOME/lib/calls.py" page)" ;;
   why)
     exec "$FK_HOME/lib/calls.py" why "${2:?usage: fk why <path>}" ;;
   env)

@@ -73,18 +73,19 @@ fk verify          # test everything (seconds)
 Needs bash and bun, plus whatever a function's body runs (uv for Python functions, ffmpeg for video).
 Results go to `~/fkit-data` (`FK_DATA`), downloads to `~/.cache/fkit`.
 
-## Run log
+## Run feed
 
 ```
-fk log             # open the page below
+fk log             # open the feed below
 fk why model.npz   # the calls that made a file, as a tree
 ```
 
-Every call that returns a path is recorded, whether you ran it or an agent did. The page lists them
-newest first: the command, what it made, the time it took, any model cost, and the output itself.
-An input that an earlier call made links back to that call. `FK_CALLS=off` records nothing.
+Every call that returns a path is recorded, whether you ran it or an agent did. The feed lists them
+newest first, each with its output in place: frames, figures, video, the top of a table. An input that
+an earlier call made links back to that call. Calls from before recording began are read from Claude
+Code's session transcripts. `FK_CALLS=off` records nothing.
 
-<img src="docs/log.png" width="720">
+<img src="docs/log.png" width="480">
 
 ## Signatures
 

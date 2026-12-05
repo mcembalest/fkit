@@ -104,5 +104,5 @@ test("every call is recorded; the log page links an output to the call that used
   const page = Bun.spawnSync([join(import.meta.dir, "calls.py"), "page"], { env: { ...process.env, FK_CALLS: calls } });
   const doc = readFileSync(page.stdout.toString().trim(), "utf8");
   expect(doc).toContain("r2.txt");
-  expect(doc).toMatch(/← copy/);                                     // r2's input came from the call that made r1.txt
+  expect(doc).toMatch(/from copy/);
 });

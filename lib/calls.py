@@ -8,6 +8,8 @@
   calls.py record FN_FILE STATUS START INPUT INPUT_TYPE RETURNS OUTPUTS_FILE [OPTION...]   (fk, after each call)
   calls.py why PATH          (fk why PATH)
   calls.py page              (fk log) write the run log page, log.html beside FK_CALLS
+  calls.py backfill          read earlier fk calls out of Claude Code's session transcripts
+                             into history.jsonl beside FK_CALLS (rewritten each time)
 
 A record is one JSON line in FK_CALLS (default ~/.local/state/fkit/calls.jsonl): the function,
 its options, its input and the input's content hash, its outputs and theirs. A file is matched
@@ -15,7 +17,8 @@ to the call that made it by content, so moving or renaming it keeps its history.
 typed folder/X (leaderboard's folder/metrics) descends from the earlier calls that wrote an X
 into it.
 """
-import csv, hashlib, html, json, os, sys, time
+from datetime import datetime
+import csv, hashlib, html, json, os, re, subprocess, sys, time
 from pathlib import Path
 
 CALLS = Path(os.environ.get("FK_CALLS", Path.home() / ".local/state/fkit/calls.jsonl"))
@@ -159,10 +162,90 @@ def why(path):
     HASHES.write_text(json.dumps(memo))
 
 
-# ---- the run log page -----------------------------------------------------------------------
+# ---- history from before calls were recorded ----------------------------------------------------
+HISTORY = CALLS.with_name("history.jsonl")
+OLD_NAMES = ["frame-shuffle", "shuffle-render", "shuffle-report", "shuffle-score", "submission-render"]
+SKIP = re.compile(r"hackathon", re.I)          # never surfaced (see the user's boundaries)
+
+
+def backfill():
+    """Every Bash command in ~/.claude/projects that ran an fk function, with what it printed.
+    An output is a printed line, or an -o value, that names a file still on disk."""
+    fdir = Path(__file__).resolve().parent.parent / "functions"
+    names = sorted({f.stem for f in fdir.glob("*.sh")} | set(OLD_NAMES), key=len, reverse=True)
+    alt = "|".join(map(re.escape, names))
+    via_fk = re.compile(rf"(?:\bfk(?:\.sh)?\s+|fkit/bin/)({alt})(?![\w./-])")
+    bare = re.compile(rf"(?:^|[|;&(]\s*|\n\s*)({alt})(?![\w./-])")    # only once fkit/bin is on PATH
+    heredoc = re.compile(r"<<-?\s*'?(\w+)'?.*?\n\1\b", re.S)
+    def invoked(cmd):
+        cmd = heredoc.sub("", cmd)
+        found = [m.group(1) for m in via_fk.finditer(cmd)]
+        if "fkit/bin" in cmd:
+            found += [m.group(1) for m in bare.finditer(cmd)]
+        return list(dict.fromkeys(found))
+    recs = []
+    for f in sorted(Path.home().glob(".claude/projects/*/*.jsonl")):
+        uses = {}
+        for line in open(f, errors="replace"):
+            if '"tool_' not in line:
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            content = (d.get("message") or {}).get("content")
+            if not isinstance(content, list):
+                continue
+            for b in content:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "tool_use" and b.get("name") == "Bash":
+                    cmd = (b.get("input") or {}).get("command", "")
+                    if "fk" in cmd and invoked(cmd) and not SKIP.search(cmd):
+                        uses[b.get("id")] = (d.get("timestamp"), d.get("cwd") or "/", cmd, d.get("sessionId", ""))
+                elif b.get("type") == "tool_result" and b.get("tool_use_id") in uses:
+                    ts, cwd, cmd, sid = uses.pop(b["tool_use_id"])
+                    r = b.get("content")
+                    if isinstance(r, list):
+                        r = "\n".join(x.get("text", "") for x in r if isinstance(x, dict))
+                    r = r or ""
+                    if SKIP.search(r) or not ts or "was denied" in r[:300]:
+                        continue
+                    cands = [l.strip()[8:] if l.strip().startswith("output: ") else l.strip() for l in r.splitlines()]
+                    cands += re.findall(r"(?:^|\s)-o\s+(\S+)", cmd)
+                    outs = []
+                    for c in cands:
+                        c = c.strip("'\"")
+                        if not c or len(c) > 300 or (" " in c and not c.startswith("/")):
+                            continue
+                        q = Path(os.path.expanduser(c)) if c.startswith(("/", "~")) else Path(cwd) / c
+                        try:
+                            if q.exists() and q.resolve() != Path(cwd).resolve() and q.suffix != ".sh" and str(q.resolve()) not in outs:
+                                outs.append(str(q.resolve()))
+                        except OSError:
+                            pass
+                    fns = invoked(cmd)
+                    when = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%dT%H:%M:%S")
+                    err = b.get("is_error") or r.startswith("Exit code")
+                    recs.append({"time": when, "fn": " | ".join(fns), "command": cmd, "cwd": cwd,
+                                 "caller": "claude-code", "session": sid[:8], "status": 1 if err else 0,
+                                 "note": "\n".join(r.strip().splitlines()[-6:])[:600],
+                                 "outputs": [{"path": o, "hash": None} for o in outs], "opts": [], "input": "",
+                                 "input_is_path": False, "backfill": True})
+    recs.sort(key=lambda r: r["time"])
+    HISTORY.parent.mkdir(parents=True, exist_ok=True)
+    HISTORY.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    return len(recs)
+
+
+
+
+# ---- the feed ----------------------------------------------------------------------------------
 IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
-VIDEOS = {".mp4", ".mov", ".m4v", ".webm"}
+VIDEOS = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
+THUMBS = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "fkit" / "thumbs"
 e = html.escape
+WHO = {"you": ("You", "#3d7eff", "Y"), "claude-code": ("Claude Code", "#d97757", "CC")}
 
 
 def size(n):
@@ -172,21 +255,51 @@ def size(n):
         n /= 1024
 
 
-def view(p: Path):
-    """What came out, small enough to take in at a glance."""
+class Thumbs:
+    """A first-frame JPEG per video, cached by path and mtime; a few new ones per page build."""
+    def __init__(self, budget=60):
+        self.budget = budget
+        THUMBS.mkdir(parents=True, exist_ok=True)
+
+    def __call__(self, v: Path):
+        st = v.stat()
+        t = THUMBS / (hashlib.sha1(f"{v}|{st.st_mtime_ns}".encode()).hexdigest()[:20] + ".jpg")
+        if not t.exists() and self.budget > 0:
+            self.budget -= 1
+            try:
+                subprocess.run(["ffmpeg", "-v", "quiet", "-y", "-i", str(v), "-frames:v", "1", "-vf", "scale=360:-2", str(t)],
+                               timeout=20, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        return t if t.exists() else None
+
+
+def media(p: Path, thumb, small=False):
+    u = p.as_uri()
+    if p.suffix.lower() in IMAGES:
+        return f'<a class="m" href="{u}"><img src="{u}" loading="lazy"></a>'
+    t = thumb(p)
+    poster = f' poster="{t.as_uri()}"' if t else ""
+    if small:
+        return f'<a class="m vid" href="{u}">' + (f'<img src="{t.as_uri()}" loading="lazy">' if t else f"<span>{e(p.name)}</span>") + "</a>"
+    return f'<video src="{u}"{poster} controls preload="none"></video>'
+
+
+def view(p: Path, thumb):
+    """What came out, as a picture where there is one."""
     if not p.exists():
-        return '<p class="dim">gone</p>'
+        return ""
     ext = p.suffix.lower()
     if p.is_dir():
         files = sorted(x for x in p.iterdir() if not x.name.startswith("."))
-        imgs = [x for x in files if x.suffix.lower() in IMAGES][:8]
-        thumbs = "".join(f'<a href="{x.as_uri()}"><img class="t" src="{x.as_uri()}" loading="lazy"></a>' for x in imgs)
-        names = "" if imgs else '<p class="dim">' + e(", ".join(x.name for x in files[:6])) + (" …" if len(files) > 6 else "") + "</p>"
-        return f'<p class="dim">{len(files)} files</p>{thumbs}{names}'
-    if ext in IMAGES:
-        return f'<a href="{p.as_uri()}"><img src="{p.as_uri()}" loading="lazy"></a>'
-    if ext in VIDEOS:
-        return f'<video src="{p.as_uri()}" controls preload="metadata"></video>'
+        vis = [x for x in files if x.suffix.lower() in IMAGES | VIDEOS]
+        if vis:
+            step = max(1, len(vis) // 9)
+            grid = "".join(media(x, thumb, small=True) for x in vis[::step][:9])
+            return f'<div class="grid">{grid}</div><p class="dim">{len(files)} files in {e(p.name)}</p>'
+        return f'<p class="dim">{len(files)} files: ' + e(", ".join(x.name for x in files[:5])) + (" …" if len(files) > 5 else "") + "</p>"
+    if ext in IMAGES | VIDEOS:
+        return media(p, thumb)
     if ext in (".csv", ".tsv"):
         try:
             with open(p, newline="") as f:
@@ -194,81 +307,125 @@ def view(p: Path):
         except (OSError, UnicodeDecodeError, csv.Error):
             return f'<p class="dim">{size(p.stat().st_size)}</p>'
         head, body = (rows[0], rows[1:]) if rows else ([], [])
+        extra = ""
         if "answer" in head:                    # a decision's table: the rarest answers first, where the news is
             k = head.index("answer"); n = {}
             for r in body:
                 n[r[k] if k < len(r) else ""] = n.get(r[k] if k < len(r) else "", 0) + 1
             body = sorted(body, key=lambda r: n.get(r[k] if k < len(r) else "", 0))
-        cell = lambda v: e(v if len(v) <= 60 else v[:57] + "…")
-        t = "<tr>" + "".join(f"<th>{cell(h)}</th>" for h in head) + "</tr>"
-        t += "".join("<tr>" + "".join(f"<td>{cell(v)}</td>" for v in r) + "</tr>" for r in body[:5])
-        extra = ""
-        try:
-            counts = json.loads(p.with_suffix(".json").read_text()).get("counts")
-            if counts:
-                extra = " · " + " · ".join(f"{k} {v}" for k, v in counts.items())
-        except (OSError, ValueError, AttributeError):
-            pass
-        return f'<p class="dim">{len(body)} rows{e(extra)}</p><table>{t}</table>'
+            extra = " · " + " · ".join(f"{a} {c}" for a, c in sorted(n.items(), key=lambda x: -x[1]))
+        cell = lambda v: e(v if len(v) <= 40 else v[:37] + "…")
+        t = "<tr>" + "".join(f"<th>{cell(h)}</th>" for h in head[:8]) + "</tr>"
+        t += "".join("<tr>" + "".join(f"<td>{cell(v)}</td>" for v in r[:8]) + "</tr>" for r in body[:4])
+        return f'<div class="tbl"><table>{t}</table></div><p class="dim">{len(body)} rows{e(extra)}</p>'
     if ext == ".json":
         try:
-            txt = p.read_text()[:600]
+            txt = p.read_text()[:400]
         except (OSError, UnicodeDecodeError):
             txt = ""
         return f"<pre>{e(txt)}</pre>"
-    return f'<p class="dim">{size(p.stat().st_size)}</p>'
+    return f'<p class="dim">{e(p.name)} · {size(p.stat().st_size)}</p>'
 
 
-def page(limit=200):
-    calls = load_calls()
+def page(limit=None):
+    live = load_calls()
+    first = live[0]["time"] if live else "9999"
+    hist = []
+    if HISTORY.exists():                        # transcripts, up to where live recording took over
+        seen = {o["path"] for c in live for o in c["outputs"]}
+        start = datetime.fromisoformat(first) .timestamp() - 300 if live else 1e12
+        hist = [r for r in map(json.loads, HISTORY.read_text().splitlines())
+                if datetime.fromisoformat(r["time"]).timestamp() < start and not seen & {o["path"] for o in r["outputs"]}]
+    calls = sorted(hist + live, key=lambda c: c["time"])
     made = {}                                   # output path or hash -> the calls that made it, in order
     for i, c in enumerate(calls):
         for o in c["outputs"]:
-            for k in {o["path"], o["hash"]} - {None}:
+            for k in {o["path"], o.get("hash")} - {None}:
                 made.setdefault(k, []).append(i)
-    def maker(key, i):                          # the latest earlier call that made it
+    def maker(key, i):
         return max((j for j in made.get(key, []) if j < i), default=None)
-    out, day = [], None
-    for i in range(len(calls) - 1, max(-1, len(calls) - 1 - limit), -1):
+    thumb, cards, counts = Thumbs(), [], {}
+    for i in range(len(calls) - 1, -1, -1):
         c = calls[i]
-        d, t = c["time"].split("T")
-        if d != day:
-            out.append(f"<h2>{d}</h2>"); day = d
-        src = c["input"]
-        j = maker(src, i)
-        if j is None and c.get("input_hash"):
-            j = maker(c["input_hash"], i)
-        frm = f' <a class="dim" href="#c{j}">← {e(calls[j]["fn"])} {calls[j]["time"][11:16]}</a>' if j is not None else ""
-        name = lambda s: e(Path(s).name or s) if c.get("input_is_path") or s.startswith("/") else e(s)
-        outs = c["outputs"]
-        meta = [f'{c["seconds"]} s'] if "seconds" in c else []
+        who, color, mono = WHO.get(c.get("caller", ""), (c.get("caller", "?"), "#888", c.get("caller", "?")[:2].upper()))
+        fns = c["fn"].split(" | ")
+        for f in fns:
+            counts[f] = counts.get(f, 0) + 1
+        outs = [Path(o["path"]) for o in c["outputs"]]
+        what = " → ".join(f"<b>{e(f)}</b>" for f in fns) if len(fns) > 1 else f"<b>{e(fns[0])}</b>"
+        if c.get("backfill"):
+            cmd = c["command"].strip()
+            detail = f'<code>{e(cmd if len(cmd) < 220 else cmd[:217] + "…")}</code>'
+        else:
+            src = c["input"]
+            j = maker(src, i)
+            if j is None and c.get("input_hash"):
+                j = maker(c["input_hash"], i)
+            frm = f' <a class="from" href="#c{j}">from {e(calls[j]["fn"])}</a>' if j is not None else ""
+            name = e(Path(src).name) if c.get("input_is_path") else e(src)
+            detail = f'<code>{e(" ".join(c["opts"]))} {name}</code>{frm}'
+        made_txt = ", ".join(f'<a href="{o.as_uri()}">{e(o.name)}</a>' for o in outs if o.exists())
+        meta = [f'{c["seconds"]} s'] if c.get("seconds") is not None else []
         if c.get("usd"):
             meta.append(f'${c["usd"]:.3f}')
-        meta.append(e(c.get("caller", "")))
         bad = c.get("status", 0) != 0
-        line = (f'<span class="t">{t[:5]}</span> <b>{e(c["fn"])}</b> <span class="dim">{e(" ".join(c["opts"]))}</span> '
-                f'{name(src)}{frm} → ' + (", ".join(f'<a href="{Path(o["path"]).as_uri()}">{e(Path(o["path"]).name)}</a>' for o in outs)
-                                          if outs else f'<span class="bad">failed ({c.get("status")})</span>')
-                + f' <span class="dim r">{" · ".join(m for m in meta if m)}</span>')
-        views = "".join(f'<div class="v">{view(Path(o["path"]))}</div>' for o in outs[:3])
-        out.append(f'<section id="c{i}"{" class=fail" if bad else ""}><div class="l">{line}</div>{views}</section>')
-    body = "\n".join(out) or '<p class="dim">No calls yet. Every fk function you or an agent runs shows up here.</p>'
-    doc = f"""<!doctype html><html><head><meta charset="utf-8"><title>fkit runs</title>
+        views = "".join(v for v in (view(o, thumb) for o in outs[:2]) if v)
+        note = "" if views or not c.get("note") else f'<pre class="note">{e(c["note"])}</pre>'
+        key = (c["fn"], c.get("session"), c.get("caller"), c["time"][:10])
+        if not views and cards and cards[-1][0] == key and cards[-1][2]:
+            cards[-1][3] += 1                   # a run of repeats with nothing to see: one card, counted
+            continue
+        cards.append([key, None, not views, 1, f"""<article id="c{i}" data-fn="{e(' '.join(fns))}" data-who="{e(c.get('caller',''))}" data-text="{e((c.get('command') or ' '.join(c['opts']) + ' ' + c['input']).lower()[:400])}">
+<div class="av" style="background:{color}">{e(mono)}</div>
+<div class="body"><div class="head"><span><b>{e(who)}</b> ran {what}{' <span class="bad">failed</span>' if bad else ''}</span>
+<time data-t="{c['time']}">{c['time'][11:16]}</time></div>
+<div class="detail">{detail}{(' → ' + made_txt) if made_txt else ''}</div>
+{views}{note}
+<div class="foot">{' · '.join(meta + [e(Path(c.get('cwd') or '').name)])}{' · from a session transcript' if c.get('backfill') else ''}@@MORE@@</div></div></article>"""])
+        if limit and len(cards) >= limit:
+            break
+    chips = "".join(f'<button data-f="{e(f)}">{e(f)} <span>{n}</span></button>' for f, n in sorted(counts.items(), key=lambda x: -x[1])[:14])
+    body = "\n".join(h.replace("@@MORE@@", f" · {n} runs like this" if n > 1 else "") for _, _, _, n, h in cards) or '<p class="dim">No calls yet. Every fk function you or an agent runs shows up here.</p>'
+    doc = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>fkit</title>
 <style>
-:root{{color-scheme:light dark;--dim:#777;--line:#8883}}
-body{{font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;max-width:1100px;margin:24px auto;padding:0 16px}}
-h1{{font-size:15px;margin:0 0 4px}} h2{{font-size:13px;color:var(--dim);margin:28px 0 6px;font-weight:normal}}
-section{{border-top:1px solid var(--line);padding:10px 0}} section:target{{background:#ff02}}
-.l{{display:flex;gap:6px;flex-wrap:wrap;align-items:baseline}} .r{{margin-left:auto}}
-.dim{{color:var(--dim)}} .bad{{color:#d33}} a{{color:inherit}} a.dim{{text-decoration:none}}
-.v{{margin:8px 0 0 52px}} .v p{{margin:0 0 4px}}
-.v img,.v video{{max-height:220px;max-width:100%;border:1px solid var(--line)}} .v img.t{{height:90px;margin:0 4px 4px 0}}
-table{{border-collapse:collapse;font-size:12px}} td,th{{border:1px solid var(--line);padding:2px 6px;text-align:left}}
-pre{{margin:0;font-size:12px;white-space:pre-wrap;max-height:160px;overflow:hidden}}
-</style></head><body><h1>fkit runs</h1><p class="dim">{len(calls)} calls · newest first · updates while you watch</p>
-{body}
-<script>setInterval(()=>{{if(scrollY<40&&![...document.querySelectorAll('video')].some(v=>!v.paused))location.reload()}},5000)</script>
-</body></html>"""
+:root{{color-scheme:light dark;--bg:#f2f3f5;--card:#fff;--ink:#1d1f23;--dim:#7a7f87;--line:#e3e5e8;--acc:#3d7eff}}
+@media(prefers-color-scheme:dark){{:root{{--bg:#111214;--card:#1c1d20;--ink:#ececee;--dim:#8d929a;--line:#2c2e33}}}}
+*{{box-sizing:border-box}} body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}}
+header{{position:sticky;top:0;z-index:2;background:var(--bg);padding:14px 14px 8px;max-width:640px;margin:0 auto}}
+h1{{font-size:20px;margin:0 0 10px;letter-spacing:-.3px}} h1 span{{color:var(--dim);font-weight:400;font-size:14px;margin-left:6px}}
+.bar{{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}}
+.bar button{{flex:none;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:99px;padding:4px 11px;font:inherit;font-size:13px;cursor:pointer}}
+.bar button span{{color:var(--dim)}} .bar button.on{{background:var(--acc);border-color:var(--acc);color:#fff}} .bar button.on span{{color:#fffc}}
+input{{width:100%;margin:0 0 8px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit}}
+main{{max-width:640px;margin:0 auto;padding:0 14px 40px}}
+article{{display:flex;gap:12px;background:var(--card);border-radius:14px;padding:14px;margin:10px 0;box-shadow:0 1px 2px #0000000d}}
+article:target{{outline:2px solid var(--acc)}}
+.av{{flex:none;width:40px;height:40px;border-radius:50%;color:#fff;display:grid;place-items:center;font-weight:600;font-size:14px}}
+.body{{min-width:0;flex:1}} .head{{display:flex;justify-content:space-between;gap:8px}} time,.dim,.foot{{color:var(--dim);font-size:13px}}
+.detail{{margin:3px 0 0;font-size:13px;color:var(--dim);overflow-wrap:anywhere}} .detail a,.from{{color:var(--acc);text-decoration:none}}
+code{{font:12px ui-monospace,Menlo,monospace;color:var(--ink)}} .bad{{color:#e5484d;font-weight:600}}
+.m img,video{{display:block;max-width:100%;max-height:340px;border-radius:10px;margin-top:10px;background:#000}}
+.grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:10px;border-radius:10px;overflow:hidden}}
+.grid .m img{{margin:0;border-radius:0;width:100%;aspect-ratio:16/10;object-fit:cover;max-height:none}}
+.grid .vid{{position:relative}} .grid .vid::after{{content:"▶";position:absolute;right:6px;bottom:4px;color:#fff;font-size:11px;text-shadow:0 0 3px #000}}
+.grid .vid span{{display:block;padding:8px;font-size:11px}}
+.tbl{{overflow-x:auto;margin-top:10px}} table{{border-collapse:collapse;font-size:12px}} td,th{{border-bottom:1px solid var(--line);padding:3px 8px;text-align:left;white-space:nowrap}}
+pre{{margin:10px 0 0;font:12px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;max-height:130px;overflow:hidden;background:var(--bg);padding:8px 10px;border-radius:8px}}
+.foot{{margin-top:8px}} p{{margin:6px 0 0}}
+</style></head><body><header><h1>fkit<span>{len(calls)} runs</span></h1>
+<input placeholder="Search runs" id="q"><div class="bar"><button class="on" data-f="">All</button><button data-w="you">You</button><button data-w="claude-code">Agents</button>{chips}</div></header>
+<main>{body}</main>
+<script>
+const ago=t=>{{const s=(Date.now()-new Date(t))/1000;return s<60?'now':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':s<604800?Math.floor(s/86400)+'d':new Date(t).toLocaleDateString(undefined,{{month:'short',day:'numeric'}})}};
+const tick=()=>document.querySelectorAll('time').forEach(x=>x.textContent=ago(x.dataset.t));tick();setInterval(tick,30000);
+let f='',w='',q='';const apply=()=>document.querySelectorAll('article').forEach(a=>a.style.display=
+ (!f||a.dataset.fn.split(' ').includes(f))&&(!w||a.dataset.who==w)&&(!q||a.dataset.text.includes(q)||a.dataset.fn.includes(q))?'':'none');
+document.querySelectorAll('.bar button').forEach(b=>b.onclick=()=>{{
+ if(b.dataset.w!==undefined){{w=w==b.dataset.w?'':b.dataset.w}}else{{f=b.dataset.f==f?'':b.dataset.f}}
+ document.querySelectorAll('.bar button').forEach(x=>x.classList.toggle('on',x.dataset.w!==undefined?x.dataset.w==w:(x.dataset.f||'')==f));apply()}});
+document.getElementById('q').oninput=e=>{{q=e.target.value.toLowerCase();apply()}};
+setInterval(()=>{{if(scrollY<40&&!f&&!w&&!q&&![...document.querySelectorAll('video')].some(v=>!v.paused))location.reload()}},8000);
+</script></body></html>"""
     dest = CALLS.with_name("log.html")
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(".tmp"); tmp.write_text(doc); tmp.replace(dest)
@@ -281,6 +438,8 @@ if __name__ == "__main__":
         record(*rest)
     elif cmd == "why" and len(rest) == 1:
         why(rest[0])
+    elif cmd == "backfill":
+        print(f"{backfill()} earlier calls")
     elif cmd == "page":
         print(page())
     else:
