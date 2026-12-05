@@ -174,22 +174,6 @@ def ds_scale(inp, opts):
     return save_ds(o, f(Xtr), d["y_train"], f(Xte), d["y_test"], derive(d, f"scale {how} (fit on train)"))
 
 
-def ds_pca(inp, opts):
-    import numpy as np
-    from sklearn.decomposition import PCA
-    d = load_ds(inp); k = num(opts, "-k", int) or 50
-    Xtr = d["X_train"].reshape(len(d["X_train"]), -1).astype(np.float32)
-    Xte = d["X_test"].reshape(len(d["X_test"]), -1).astype(np.float32)
-    if d["meta"].get("image") and d["X_train"].dtype == np.uint8:
-        Xtr, Xte = Xtr / 255, Xte / 255
-    k = min(k, Xtr.shape[1], len(Xtr))
-    p = PCA(k, random_state=0).fit(Xtr)
-    m = derive(d, f"pca k={k} ({p.explained_variance_ratio_.sum():.1%} variance)"); m["image"] = False
-    log(f"pca: {Xtr.shape[1]} -> {k} dims, {p.explained_variance_ratio_.sum():.1%} of variance kept")
-    o = out_path(inp, opts, f"_pca{k}.npz")
-    return save_ds(o, p.transform(Xtr).astype(np.float32), d["y_train"], p.transform(Xte).astype(np.float32), d["y_test"], m)
-
-
 def plt_():
     import matplotlib
     matplotlib.use("Agg")
@@ -202,43 +186,6 @@ def save_fig(fig, o):
         fig.savefig(t, dpi=130, bbox_inches="tight", format=Path(o).suffix.lstrip(".") or "png")
     atomic(Path(o), w)
     return o
-
-
-def ds_preview(inp, opts):
-    import numpy as np
-    plt = plt_(); d = load_ds(inp); m = d["meta"]; X, y = d["X_train"], d["y_train"]
-    cl = m.get("classes") or []
-    if m.get("image") and X.ndim >= 3:
-        n = min(64, len(X)); s = int(np.ceil(np.sqrt(n)))
-        fig, ax = plt.subplots(s, s, figsize=(s * 1.2, s * 1.35))
-        for i, a in enumerate(np.ravel(ax)):
-            a.axis("off")
-            if i < n:
-                a.imshow(X[i], cmap="gray" if X.ndim == 3 else None)
-                lab = int(y[i]) if m["task"] == "classification" else y[i]
-                a.set_title(cl[lab] if cl and m["task"] == "classification" else str(lab), fontsize=7)
-    else:
-        Xf = X.reshape(len(X), -1)
-        if Xf.shape[1] > 2:
-            from sklearn.decomposition import PCA
-            Xf = PCA(2, random_state=0).fit_transform(Xf)
-        fig, a = plt.subplots(figsize=(6, 5))
-        sc = a.scatter(Xf[:, 0], Xf[:, 1] if Xf.shape[1] > 1 else np.zeros(len(Xf)), c=y, s=6, cmap="tab10" if m["task"] == "classification" else "viridis")
-        a.set_title(f"{m.get('name')} (first two {'PCA components' if X.reshape(len(X), -1).shape[1] > 2 else 'features'})")
-        fig.colorbar(sc, ax=a)
-    return save_fig(fig, out_path(inp, opts, "_preview.png"))
-
-
-def ds_to_csv(inp, opts):
-    import pandas as pd
-    d = load_ds(inp); split = opts["-s"]
-    X, y = d[f"X_{split}"], d[f"y_{split}"]
-    df = pd.DataFrame(X.reshape(len(X), -1))
-    feats = d["meta"].get("features") or []
-    df.columns = feats if len(feats) == df.shape[1] else [f"f{i}" for i in range(df.shape[1])]
-    df["label"] = y
-    o = out_path(inp, opts, f"_{split}.csv")
-    return atomic(o, lambda t: df.to_csv(t, index=False))
 
 
 def csv_to_ds(inp, opts):
@@ -329,7 +276,7 @@ def train(inp, opts):
     seed, epochs, k = num(opts, "-s", int) or 0, num(opts, "-e", int) or 5, num(opts, "-k", int) or 5
     cls = meta["task"] == "classification"
     if algo == "cnn" and not (meta.get("image") and d["X_train"].ndim >= 3 and cls):
-        die("cnn needs an image classification dataset (try mlp, or skip ds-pca)")
+        die("cnn needs an image classification dataset (try mlp)")
     model = {"fk": "model", "algo": algo, "task": meta["task"], "classes": meta.get("classes"),
              "dataset": str(Path(inp).resolve()),
              "scale255": d["X_train"].dtype == np.uint8}
@@ -431,26 +378,6 @@ def predict(inp, opts):
             df["confidence"] = prob.max(1).round(4)
     o = out_path(inp, opts, ".predictions.csv")
     return atomic(o, lambda t: df.to_csv(t, index_label="i"))
-
-
-def plot_confusion(inp, opts):
-    import numpy as np
-    need_file(inp, "metrics file")
-    r = json.loads(Path(inp).read_text())
-    if r.get("fk") != "metrics" or "confusion" not in r:
-        die("needs classification metrics from `fk evaluate`")
-    plt = plt_(); c = np.array(r["confusion"]); cl = r["classes"]; n = len(cl)
-    fig, a = plt.subplots(figsize=(max(5, n * 0.55), max(4.5, n * 0.5)))
-    a.imshow(c, cmap="Blues")
-    a.set_xticks(range(n), cl, rotation=45, ha="right", fontsize=8); a.set_yticks(range(n), cl, fontsize=8)
-    a.set_xlabel("predicted"); a.set_ylabel("true")
-    a.set_title(f"{r['algo']} on {r['dataset_name']}: accuracy {r['accuracy']:.3f}")
-    if n <= 15:
-        for i in range(n):
-            for j in range(n):
-                a.text(j, i, c[i, j], ha="center", va="center", fontsize=7, color="white" if c[i, j] > c.max() / 2 else "black")
-    run = Path(inp).name.removesuffix(".json").removesuffix(".metrics")      # x.linear.metrics.json -> x.linear
-    return save_fig(fig, out_path(Path(inp).with_name(run + ".json"), opts, "_confusion.png"))
 
 
 def leaderboard(inp, opts):

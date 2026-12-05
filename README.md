@@ -42,13 +42,11 @@ fkit/
 ```
 data      dataset-get  text -> dataset        mnist fashion-mnist cifar10 digits iris wine
                                               breast-cancer california-housing
-          ds-sample ds-scale ds-pca           dataset -> dataset
+          ds-sample ds-scale                  dataset -> dataset
           ds-info                             dataset -> text/json
-          ds-preview                          dataset -> image
-          ds-to-csv / csv-to-ds               dataset <-> csv
+          csv-to-ds                           csv -> dataset
 models    train  dataset -> model             linear knn forest mlp cnn (mlp/cnn: PyTorch, Apple GPU)
           evaluate  model -> json/metrics     predict  model -> csv
-          plot-confusion  json/metrics -> image
           leaderboard  folder -> csv          every *.metrics.json under a folder, ranked
 tables    csv-stats  csv -> text/json         csv-plot  csv -> image
 video     frame-shuffle shuffle-render shuffle-report submission-render
@@ -65,7 +63,7 @@ Data, models and plots land in `~/fkit-data` (set `FK_DATA` to move it); downloa
 how its data was prepared.
 
 ```
-fk dataset-get mnist | fk ds-sample -n 10000 - | fk train -a cnn -e 2 - | fk evaluate - | fk plot-confusion -
+fk dataset-get mnist | fk ds-sample -n 10000 - | fk train -a cnn -e 2 - | fk evaluate -
 d=$(fk dataset-get california-housing); fk ds-scale "$d" | fk train -a mlp -e 15 - | fk evaluate -
 fk csv-to-ds -t species penguins.csv | fk train -a forest - | fk evaluate -
 fk leaderboard ~/fkit-data
@@ -139,8 +137,8 @@ is a `file`; `text` is data, not a path (`text/json` is text that is JSON).
 - A tool never writes over its own input, and outputs appear atomically (temp file, then rename).
 - Model files are pickles: only load models fk made.
 - `fk verify` (seconds): every tool's header, fk's own behavior on macOS bash 3.2 (options, pipes,
-  `-`, exit codes), the data tools' invariants (train and test never share a row, ds-scale and
-  ds-pca learn from the training split only, a seed fixes the result, samples have the sizes asked
+  `-`, exit codes), the data tools' invariants (train and test never share a row, ds-scale
+  learns from the training split only, a seed fixes the result, samples have the sizes asked
   for), and that every script parses and passes shellcheck (if installed).
 
 ## Menu bar apps

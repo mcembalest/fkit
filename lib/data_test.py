@@ -69,10 +69,10 @@ def test_sample_sizes_and_membership():
         assert ids(a) <= ids(Xtr) and ids(b) <= ids(Xte), "sample crossed splits"
 
 
-def test_scale_and_pca_learn_from_train_only():
+def test_scale_learns_from_train_only():
     Xtr, ytr, Xte, yte = arrays(DS)
     other = data.save_ds(TMP / "other.npz", Xtr, ytr, Xte * 100 + 7, yte, data.load_ds(DS)["meta"])
-    for tool, args in [("ds-scale", ["-m", "standard"]), ("ds-scale", ["-m", "minmax"]), ("ds-pca", ["-k", 2])]:
+    for tool, args in [("ds-scale", ["-m", "standard"]), ("ds-scale", ["-m", "minmax"])]:
         a = arrays(fk(tool, *args, "-o", TMP / "a.npz", DS))[0]
         b = arrays(fk(tool, *args, "-o", TMP / "b.npz", other))[0]
         assert np.allclose(a, b), f"{tool} {args}: changing the test split changed the training split"
