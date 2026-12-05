@@ -46,7 +46,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavi
         startServer()
         let cfg = WKWebViewConfiguration()
         for name in ["copy", "close", "busy"] { cfg.userContentController.add(self, name: name) }
-        web = Web(frame: NSRect(x: 0, y: 0, width: 560, height: 640), configuration: cfg)
+        web = Web(frame: NSRect(x: 0, y: 0, width: 820, height: 620), configuration: cfg)
         web.setValue(false, forKey: "drawsBackground")
         web.navigationDelegate = self
         web.onDrop = { [weak self] in self?.drop($0) }
