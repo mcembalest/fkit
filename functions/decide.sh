@@ -8,6 +8,6 @@
 # opt:  -n | No means |
 # opt:  -c | Choices, comma-separated (none: yes/no) |
 # opt:  -m | Model | auto | auto,jev,luna,claude
-# opt:  -b | Pieces per call (claude) | 40
+# opt:  -b | Pieces per call (jev, claude; jev 1 = a call per piece) | 40
 # file: -o | Save to
 exec "$(dirname "$0")/../lib/judge.py" "$0" "$@"

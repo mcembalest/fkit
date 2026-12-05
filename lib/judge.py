@@ -102,22 +102,37 @@ def question(q, options, yes_means, no_means):
     return {"type": "noul", "instructions": q, **({"criteria": crit} if crit else {})}
 
 
-def jev_all(items, questions, usage):
-    """One request per piece: its state in named fields, every question asked together (read once, answered in parallel)."""
+def jev_all(items, questions, usage, per=1):
+    """Every question about every piece, as {name: answer} per piece.
+
+    per=1: one request per piece, its state in named fields, every question asked together.
+    per>1: one request per `per` pieces. Each question is asked once per piece, with the piece
+    in the question's instructions ({"question": ..., "piece": ...}, keys "<name>__<n>"), the way
+    TypeSafe checks many records in one request. Answers are independent either way."""
     key = typesafe_key()
-    def one(item):
-        r = post("https://api.typesafe.ai/v1/systemone", key, {"model": "jev-latest", "state": item[2], "questions": questions})
+    def send(state, qs):
+        r = post("https://api.typesafe.ai/v1/systemone", key, {"model": "jev-latest", "state": state, "questions": qs})
         usage["input_tokens"] += r.get("usage", {}).get("input_tokens", 0); usage["calls"] += 1
         usage["model"] = r.get("model", usage.get("model"))
         return r["answers"]                                # a failed call has already stopped the run: never read as "no"
+    if per <= 1:
+        with ThreadPoolExecutor(WORKERS) as ex:
+            return list(ex.map(lambda item: send(item[2], questions), items))
+    groups = [items[i:i + per] for i in range(0, len(items), per)]
+    state = "Each question is about the piece of text in its instructions; answer it about that piece alone."
+    def one(group):
+        qs = {f"{name}__{n}": {**q, "instructions": {"question": q["instructions"], "piece": it[2]}}
+              for n, it in enumerate(group) for name, q in questions.items()}
+        a = send(state, qs)
+        return [{name: a[f"{name}__{n}"] for name in questions} for n in range(len(group))]
     with ThreadPoolExecutor(WORKERS) as ex:
-        return list(ex.map(one, items))
+        return [x for part in ex.map(one, groups) for x in part]
 
 
-def jev(items, ask_, usage):
+def jev(items, ask_, usage, per=1):
     # a Choice is gated on its chosen option's probability (TypeSafe: confidence adds nothing for a fixed set)
     pick = lambda a: a["noul"] if a["type"] == "noul" else (a["choice"], a.get("probabilities", {}).get(a["choice"]))
-    return [pick(a["q"]) for a in jev_all(items, {"q": ask_}, usage)]
+    return [pick(a["q"]) for a in jev_all(items, {"q": ask_}, usage, per)]
 
 
 def luna(items, ask_, usage):
@@ -200,7 +215,7 @@ def decide_many(inp, opts):
     usage = {"input_tokens": 0, "calls": 0}
     log(f"asking {len(questions)} questions about each of {len(items)} pieces with jev…")
     t = time.time()
-    got = jev_all(items, questions, usage)
+    got = jev_all(items, questions, usage, max(1, int(num(opts, "-b") or 40) // len(questions)))
     header, rows = ["id"], []
     for name, q in questions.items():
         header += [name] if q.get("type") == "noul" else [name, f"{name}_p"]
@@ -241,7 +256,7 @@ def decide(inp, opts):
     t = time.time()
     ask_ = question(q, options, opts["-y"], opts["-n"])
     if backend in ("jev", "luna"):
-        got = (jev if backend == "jev" else luna)(items, ask_, usage)
+        got = jev(items, ask_, usage, int(num(opts, "-b") or 40)) if backend == "jev" else luna(items, ask_, usage)
         if options:
             header, rows = ["id", "answer", "probability"], [(it[0], a, None if c is None else round(c, 4)) for it, (a, c) in zip(items, got)]
         else:
