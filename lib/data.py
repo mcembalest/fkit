@@ -3,15 +3,15 @@
 # requires-python = ">=3.12,<3.14"
 # dependencies = ["numpy>=2", "pandas>=2", "scikit-learn>=1.5", "torch>=2.5", "matplotlib>=3.9"]
 # ///
-"""FKit's data tools: datasets, models, tables and plots.
+"""FKit's data functions: datasets, models, tables and plots.
 
-Called as `data.py <tool-script> args...` by tools/*.sh. The tool's header comments are its
-CLI spec (the same lines the GUI reads), so a tool's interface is written down exactly once.
-The function named after the tool runs; it takes (input, opts) and returns its result:
-a path (printed as `output: <path>`) or, for tools that return `text`, data on stdout.
+Called as `data.py <function-script> args...` by functions/*.sh. The function's header comments are its
+CLI spec (the same lines the GUI reads), so a function's interface is written down exactly once.
+The function named after the function runs; it takes (input, opts) and returns its result:
+a path (printed as `output: <path>`) or, for functions that return `text`, data on stdout.
 
 Safety rules, applied everywhere: outputs are written atomically (temp file, then rename),
-a tool never writes over its own input, downloads are parsed as data (no pickle), and
+a function never writes over its own input, downloads are parsed as data (no pickle), and
 subprocesses get argument lists, never shell strings.
 """
 import json, time
@@ -480,8 +480,8 @@ def shuffle_score(inp, opts):
 
 
 # ---- main ---------------------------------------------------------------------------------
-def run(tool, argv):
-    return cli.run(tool, argv, globals())
+def run(script, argv):
+    return cli.run(script, argv, globals())
 
 
 if __name__ == "__main__":

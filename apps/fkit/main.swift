@@ -1,5 +1,5 @@
 // app: FKit
-// FKit: the word "fkit" in the menu bar (a dot while a tool runs). Click or ⌥⌘K for the map of tools (palette.html,
+// FKit: the word "fkit" in the menu bar (a dot while a function runs). Click or ⌥⌘K for the map of functions (palette.html,
 // served by server.ts); drop a file on the word to see where it can go.
 import AppKit
 import Carbon.HIToolbox
@@ -67,7 +67,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavi
 
     // reuse a server that is already up (fk gui), else start one and stop it on quit
     func startServer() {
-        if let u = URL(string: "http://localhost:\(port)/api/tools"), (try? Data(contentsOf: u)) != nil { return }
+        if let u = URL(string: "http://localhost:\(port)/api/functions"), (try? Data(contentsOf: u)) != nil { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
         p.arguments = ["-lc", "exec bun server.ts"]
@@ -90,15 +90,15 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavi
     func click(_ e: NSEvent) {
         if e.type == .rightMouseDown || e.modifierFlags.contains(.control) {
             let m = NSMenu()
-            m.addItem(withTitle: "Open Tools Folder", action: #selector(openTools), keyEquivalent: "").target = self
-            m.addItem(withTitle: "Reload Tools", action: #selector(reloadTools), keyEquivalent: "r").target = self
+            m.addItem(withTitle: "Open Functions Folder", action: #selector(openFunctions), keyEquivalent: "").target = self
+            m.addItem(withTitle: "Reload Functions", action: #selector(reloadFunctions), keyEquivalent: "r").target = self
             m.addItem(.separator())
             m.addItem(withTitle: "Quit FKit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             item.menu = m; item.button?.performClick(nil); item.menu = nil
         } else { toggle() }
     }
-    @objc func openTools() { NSWorkspace.shared.open(fkit.appendingPathComponent("tools")) }
-    @objc func reloadTools() { web.evaluateJavaScript("window.reload && window.reload()") }
+    @objc func openFunctions() { NSWorkspace.shared.open(fkit.appendingPathComponent("functions")) }
+    @objc func reloadFunctions() { web.evaluateJavaScript("window.reload && window.reload()") }
 
     func toggle() { popover.isShown ? popover.performClose(nil) : show() }
     func show() {
@@ -122,7 +122,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavi
         switch m.name {
         case "copy": if let s = m.body as? String { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(s, forType: .string) }
         case "close": popover.performClose(nil)
-        case "busy": item.button?.image = menuBarImage("fkit", dot: (m.body as? Bool) ?? false)   // a tool is running
+        case "busy": item.button?.image = menuBarImage("fkit", dot: (m.body as? Bool) ?? false)   // a function is running
         default: break
         }
     }

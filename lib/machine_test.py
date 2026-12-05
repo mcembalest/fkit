@@ -3,7 +3,7 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""The machine tools' parsers (run by fk verify), on real log shapes that broke them before."""
+"""The machine functions' parsers (run by fk verify), on real log shapes that broke them before."""
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path

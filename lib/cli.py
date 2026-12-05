@@ -1,8 +1,8 @@
-"""FKit's command line for Python tools: a tool's header comments are its CLI.
+"""FKit's command line for Python functions: a function's header comments are its CLI.
 
-Called through a module's main(): `python lib/<module>.py <tool-script> args...`. The function
-named after the tool (dashes as underscores) takes (input, opts) and returns its result: a path,
-printed as `output: <path>`, or for tools that return `text`, data printed on stdout.
+Called through a module's main(): `python lib/<module>.py <function-script> args...`. The function
+named after the function (dashes as underscores) takes (input, opts) and returns its result: a path,
+printed as `output: <path>`, or for functions that return `text`, data printed on stdout.
 Standard library only, so every module can use it whatever its own dependencies.
 """
 import os, re, sys
@@ -13,9 +13,9 @@ CACHE = Path(os.environ.get("FK_CACHE", Path.home() / ".cache" / "fkit"))
 
 
 # ---- the header is the CLI ---------------------------------------------------------------
-def spec(tool: Path):
-    s = {"name": tool.stem, "input": "file", "returns": "", "opts": {}, "flags": {}, "desc": ""}
-    for line in tool.read_text().splitlines():
+def spec(script: Path):
+    s = {"name": script.stem, "input": "file", "returns": "", "opts": {}, "flags": {}, "desc": ""}
+    for line in script.read_text().splitlines():
         if not line.startswith("#"):
             if line.strip():
                 break
@@ -120,18 +120,18 @@ def need_file(p, what="file"):
         die(f"no such {what}: {p}")
 
 
-def run(tool, argv, funcs):
-    """Run a tool script's function (looked up in `funcs`) with CLI arguments; returns (spec, result)."""
-    s = spec(Path(tool))
+def run(script, argv, funcs):
+    """Run the Python function behind a function script (looked up in `funcs`); returns (spec, result)."""
+    s = spec(Path(script))
     inp, opts = parse(s, argv)
     fn = funcs.get(s["name"].replace("-", "_"))
     if not callable(fn):
-        die(f"no python function for tool {s['name']}")
+        die(f"no python function for function {s['name']}")
     return s, fn(inp, opts)
 
 
 def main(funcs):
     if len(sys.argv) < 2:
-        die("usage: <module>.py <tool-script> args...")
+        die("usage: <module>.py <function-script> args...")
     s, res = run(sys.argv[1], sys.argv[2:], funcs)
     print(res if s["returns"].split("/")[0] == "text" else f"output: {res}")

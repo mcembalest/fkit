@@ -1,20 +1,20 @@
-// bun test lib/   (or: fk verify) — every tool's header is well formed.
+// bun test lib/   (or: fk verify) — every function's header is well formed.
 import { expect, test } from "bun:test";
-import { fits, loadTools, returned } from "./tools.ts";
+import { fits, loadFunctions, returned } from "./functions.ts";
 
-const tools = await loadTools();
+const fns = await loadFunctions();
 
-test("every tool declares input and returns", () => {
-  for (const t of tools) expect([t.name, !!t.input, !!t.returns]).toEqual([t.name, true, true]);
+test("every function declares input and returns", () => {
+  for (const t of fns) expect([t.name, !!t.input, !!t.returns]).toEqual([t.name, true, true]);
 });
 
 test("every option's default is one of its choices", () => {
-  for (const t of tools) for (const o of t.opts)
+  for (const t of fns) for (const o of t.opts)
     if (o.choices && o.default) expect([t.name, o.flag, o.choices.includes(o.default)]).toEqual([t.name, o.flag, true]);
 });
 
-test("no tool declares the same flag twice", () => {
-  for (const t of tools) {
+test("no function declares the same flag twice", () => {
+  for (const t of fns) {
     const flags = [...t.opts.map((o) => o.flag), ...t.flags.map((f) => f.flag)];
     expect([t.name, new Set(flags).size]).toEqual([t.name, flags.length]);
   }
@@ -27,7 +27,7 @@ test("types: a refinement fits its base; every non-folder path fits file; text i
   for (const [have, want, ok] of cases) expect([have, want, fits(have, want)]).toEqual([have, want, ok]);
 });
 
-test("types: a tool may take several; returns same gives back what it was given", () => {
+test("types: a function may take several; returns same gives back what it was given", () => {
   expect(fits("csv", "video|csv|file")).toBe(true);
   expect(fits("folder/chunks", "video|csv|file")).toBe(false);
   expect(fits("folder/chunks", "folder/chunks|video")).toBe(true);

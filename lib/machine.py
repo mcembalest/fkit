@@ -3,7 +3,7 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""FKit's machine tools: what this Mac spent and what it is running. Standard library only.
+"""FKit's machine functions: what this Mac spent and what it is running. Standard library only.
 
 Each returns a CSV in $FK_DATA/machine (or -o) and logs a readable table on stderr.
 """

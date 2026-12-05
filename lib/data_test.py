@@ -3,10 +3,10 @@
 # requires-python = ">=3.12,<3.14"
 # dependencies = ["numpy>=2", "pandas>=2", "scikit-learn>=1.5", "torch>=2.5", "matplotlib>=3.9"]
 # ///
-"""Invariants of the data tools (run by fk verify): splits never overlap, scaling and PCA learn
+"""Invariants of the data functions (run by fk verify): splits never overlap, scaling and PCA learn
 from the training split only, a seed fixes the result, samples have the sizes asked for;
 shuffle-score grades orderings as documented.
-Runs the tools' own functions with CLI arguments, on a small table made here (no downloads)."""
+Runs the functions' own functions with CLI arguments, on a small table made here (no downloads)."""
 import atexit, json, shutil, sys, tempfile
 from pathlib import Path
 
@@ -18,13 +18,13 @@ sys.path.insert(0, str(Path(__file__).parent))
 import data
 
 data.log = lambda *a: None
-TOOLS = Path(__file__).parent.parent / "tools"
+FUNCTIONS = Path(__file__).parent.parent / "functions"
 TMP = Path(tempfile.mkdtemp(prefix="fk-data-test-"))
 atexit.register(shutil.rmtree, TMP, True)
 
 
-def fk(tool, *args):
-    return Path(data.run(TOOLS / f"{tool}.sh", [str(a) for a in args])[1])
+def fk(fn, *args):
+    return Path(data.run(FUNCTIONS / f"{fn}.sh", [str(a) for a in args])[1])
 
 
 def arrays(p):
@@ -72,10 +72,10 @@ def test_sample_sizes_and_membership():
 def test_scale_learns_from_train_only():
     Xtr, ytr, Xte, yte = arrays(DS)
     other = data.save_ds(TMP / "other.npz", Xtr, ytr, Xte * 100 + 7, yte, data.load_ds(DS)["meta"])
-    for tool, args in [("ds-scale", ["-m", "standard"]), ("ds-scale", ["-m", "minmax"])]:
-        a = arrays(fk(tool, *args, "-o", TMP / "a.npz", DS))[0]
-        b = arrays(fk(tool, *args, "-o", TMP / "b.npz", other))[0]
-        assert np.allclose(a, b), f"{tool} {args}: changing the test split changed the training split"
+    for fn, args in [("ds-scale", ["-m", "standard"]), ("ds-scale", ["-m", "minmax"])]:
+        a = arrays(fk(fn, *args, "-o", TMP / "a.npz", DS))[0]
+        b = arrays(fk(fn, *args, "-o", TMP / "b.npz", other))[0]
+        assert np.allclose(a, b), f"{fn} {args}: changing the test split changed the training split"
 
 
 def test_evaluate_and_predict_agree():
@@ -91,7 +91,7 @@ def test_shuffle_score():
     run = TMP / "run.json"; run.write_text(json.dumps({"permutation": truth}))
     def score(sub):
         (TMP / "sub.json").write_text(json.dumps(sub))
-        return json.loads(data.run(TOOLS / "shuffle-score.sh", ["-p", str(TMP / "sub.json"), str(run)])[1])
+        return json.loads(data.run(FUNCTIONS / "shuffle-score.sh", ["-p", str(TMP / "sub.json"), str(run)])[1])
     assert score(truth) == {"n": 5, "exact": 1.0, "adjacent": 1.0, "kendall_tau": 1.0}
     assert score([4 - t for t in truth])["kendall_tau"] == -1.0
     shifted = score({"submission": [(t + 1) % 5 for t in truth]})   # right order, wrong start

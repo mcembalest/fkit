@@ -35,10 +35,10 @@ header { padding: 12px 12px 6px; display: flex; gap: 10px; align-items: center; 
 kbd { font: 11px -apple-system, sans-serif; color: var(--ink-3); border: 1px solid var(--grid); border-radius: 4px; padding: 0 4px; }
 main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #mapview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-#toolview { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 10px 10px; }
+#fnview { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 10px 10px; }
 [hidden] { display: none !important; }
 
-/* the map: type names are the nodes, hairline curves are the tools */
+/* the map: type names are the nodes, hairline curves are the functions */
 #map { flex: 1; min-height: 280px; display: block; width: 100%; }
 #map .n text { font: 500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: var(--ink); cursor: pointer; }
 #map .n .hit { fill: transparent; cursor: pointer; }
@@ -82,10 +82,10 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 @keyframes pulse { 50% { opacity: .3; } }
 
 .card { background: var(--surface); border-radius: 10px; box-shadow: 0 0 0 1px var(--ring); padding: 12px 14px; margin: 0 2px 10px; }
-.tool-head { display: flex; align-items: baseline; gap: 10px; margin: 4px 2px 8px; }
-.tool-head .back { border: 0; background: transparent; color: var(--ink-2); cursor: pointer; font-size: 16px; padding: 0 2px; }
-.tool-head h2 { margin: 0; font-size: 18px; }
-.tool-desc { color: var(--ink-2); margin: -2px 2px 10px; }
+.fn-head { display: flex; align-items: baseline; gap: 10px; margin: 4px 2px 8px; }
+.fn-head .back { border: 0; background: transparent; color: var(--ink-2); cursor: pointer; font-size: 16px; padding: 0 2px; }
+.fn-head h2 { margin: 0; font-size: 18px; }
+.fn-desc { color: var(--ink-2); margin: -2px 2px 10px; }
 form { display: grid; gap: 10px; }
 label { display: grid; gap: 4px; font-size: 12px; color: var(--ink-2); }
 input[type=text] { width: 100%; border: 0; border-radius: 6px; box-shadow: 0 0 0 1px var(--ring); background: var(--page); color: var(--ink);
@@ -115,12 +115,12 @@ pre.text { margin: 0; max-height: 240px; overflow: auto; font: 12px/1.45 ui-mono
 <header>
   <div class="search">
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5" stroke-linecap="round"/></svg>
-    <input id="q" placeholder="Find a tool, or drop a file" autocomplete="off" spellcheck="false">
+    <input id="q" placeholder="Find a function, or drop a file" autocomplete="off" spellcheck="false">
   </div>
 </header>
 <main>
   <section id="mapview"><svg id="map"></svg><div id="panel"></div></section>
-  <section id="toolview" hidden></section>
+  <section id="fnview" hidden></section>
 </main>
 
 <script>
@@ -132,7 +132,7 @@ const native = (name, v) => window.webkit?.messageHandlers?.[name]?.postMessage(
 const home = p => String(p ?? "").replace(/^\/Users\/[^/]+/, "~");
 const el = (tag, attrs, parent) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); parent?.appendChild(n); return n; };
 
-// ---- types: the same rules as fk (is_a) and lib/tools.ts (fits) -------------------------
+// ---- types: the same rules as fk (is_a) and lib/functions.ts (fits) -------------------------
 const EXT = { video: "mp4 mov m4v mkv webm avi", image: "png jpg jpeg gif heic tif tiff webp bmp", json: "json", csv: "csv tsv", dataset: "npz", model: "model" };
 function typeOf(k) {
   if (k.folder) return "folder";
@@ -146,11 +146,11 @@ function fits(have, want) {
   const base = have.split("/")[0];
   return want === "file" && base !== "folder" && base !== "text";
 }
-// a tool that reads the world starts at its source ("@pmset"); the text it takes is a parameter
-const inNodes = t => t.from ? ["@" + t.from] : t.input.split("|");     // a tool may take several types
+// a function that reads the world starts at its source ("@pmset"); the text it takes is a parameter
+const inNodes = t => t.from ? ["@" + t.from] : t.input.split("|");     // a function may take several types
 const outNode = (t, s) => t.returns === "same" ? s : t.returns;           // "same": gives back what it took
 const pickKind = t => { const ks = new Set(t.input.split("|").map(x => x.split("/")[0])); return ks.size === 1 ? [...ks][0] : "file"; };
-// the type a result has: its tool's return type, or for "same" the input type its path fits
+// the type a result has: its function's return type, or for "same" the input type its path fits
 const resultType = (t, path) => {
   if (t.returns !== "same") return t.returns;
   const k = typeOf({ folder: !/\.[^/]+$/.test(path), ext: (path.match(/\.([^./]+)$/) || [])[1]?.toLowerCase() });
@@ -159,35 +159,35 @@ const resultType = (t, path) => {
 const isSrc = n => n.startsWith("@"), isHub = n => n.startsWith("#"), label = n => isSrc(n) || isHub(n) ? n.slice(1) : n;
 
 // ---- state ------------------------------------------------------------------------------
-let tools = [], G = null, view = "map", current = null, running = null;
+let fns = [], G = null, view = "map", current = null, running = null;
 let start = null, goal = null, subject = null, hover = null, sel = 0, rows = [];
 const uses = () => JSON.parse(localStorage.getItem("fk-uses") || "{}");
 const used = name => { const u = uses(); u[name] = (u[name] || 0) + 1; localStorage.setItem("fk-uses", JSON.stringify(u)); };
 const recent = () => JSON.parse(localStorage.getItem("fk-recent") || "[]");
-const remember = r => localStorage.setItem("fk-recent", JSON.stringify([r, ...recent().filter(x => !(x.tool === r.tool && x.input === r.input))].slice(0, 8)));
+const remember = r => localStorage.setItem("fk-recent", JSON.stringify([r, ...recent().filter(x => !(x.fn === r.fn && x.input === r.input))].slice(0, 8)));
 const savedOpts = n => JSON.parse(localStorage.getItem("fk-opts-" + n) || "{}");
 
-// ---- the graph: types, tools between them, columns by distance from raw inputs ------------
+// ---- the graph: types, functions between them, columns by distance from raw inputs ------------
 function build() {
   const bundles = new Map(), loops = new Map(), nodes = new Set();
-  // a tool that takes several types gets roads from the ones the kit makes (or starts from), not from
-  // generic catch-alls like file; replaced tools (# old:) stay off the map
-  const made = new Set(tools.flatMap(t => t.returns === "same" ? [] : [t.returns]));
+  // a function that takes several types gets roads from the ones the kit makes (or starts from), not from
+  // generic catch-alls like file; replaced functions (# old:) stay off the map
+  const made = new Set(fns.flatMap(t => t.returns === "same" ? [] : [t.returns]));
   const roads = t => { const all = inNodes(t), kept = all.filter(a => made.has(a) || isSrc(a)); return kept.length && all.length > 1 ? kept : all; };
-  // a tool with several roads is drawn once, as a hub; its roads still count for layout and routes
+  // a function with several roads is drawn once, as a hub; its roads still count for layout and routes
   // it is laid out like a type ("#chunk"), with spokes in from what it takes and out to what it returns
   const hubs = [], spokes = [], through = [];
-  for (const t of tools.filter(t => !t.old && roads(t).length > 1)) {
+  for (const t of fns.filter(t => !t.old && roads(t).length > 1)) {
     const id = "#" + t.name, ins = roads(t), out = t.returns === "same" ? null : t.returns;
-    hubs.push({ tool: t, id, ins, out }); nodes.add(id);
-    for (const s of ins) { nodes.add(s); spokes.push({ s, d: id, tools: [t], spoke: true, same: !out }); if (out) through.push({ s, d: out, tools: [t], hub: t }); }
-    if (out) { nodes.add(out); spokes.push({ s: id, d: out, tools: [t], spoke: true }); }
+    hubs.push({ fn: t, id, ins, out }); nodes.add(id);
+    for (const s of ins) { nodes.add(s); spokes.push({ s, d: id, fns: [t], spoke: true, same: !out }); if (out) through.push({ s, d: out, fns: [t], hub: t }); }
+    if (out) { nodes.add(out); spokes.push({ s: id, d: out, fns: [t], spoke: true }); }
   }
-  for (const t of tools.filter(t => !t.old && roads(t).length === 1)) for (const s of roads(t)) {
+  for (const t of fns.filter(t => !t.old && roads(t).length === 1)) for (const s of roads(t)) {
     const d = outNode(t, s); nodes.add(s); nodes.add(d);
     const m = s === d ? loops : bundles, k = s + "\u0000" + d;
-    if (!m.has(k)) m.set(k, { s, d, tools: [] });
-    m.get(k).tools.push(t);
+    if (!m.has(k)) m.set(k, { s, d, fns: [] });
+    m.get(k).fns.push(t);
   }
   const edges = [...bundles.values(), ...spokes], out = {};
   for (const n of nodes) out[n] = [];
@@ -224,7 +224,7 @@ function route(from, to) {
   const path = []; for (let n = to; prev[n]; n = prev[n].s) path.unshift(prev[n]);
   return path;
 }
-const pick = e => [...e.tools].sort((a, b) => (uses()[b.name] || 0) - (uses()[a.name] || 0))[0];
+const pick = e => [...e.fns].sort((a, b) => (uses()[b.name] || 0) - (uses()[a.name] || 0))[0];
 
 // ---- drawing ----------------------------------------------------------------------------
 const NODE_FONT = "500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace", SRC_FONT = "12px -apple-system, BlinkMacSystemFont, sans-serif", HUB_FONT = "500 11.5px -apple-system, BlinkMacSystemFont, sans-serif", EDGE_FONT = "10.5px -apple-system, BlinkMacSystemFont, sans-serif";
@@ -262,20 +262,20 @@ function draw() {
       [...col].sort((x, y) => want(x) - want(y) || x.localeCompare(y)).forEach((n, i) => row[n] = rs[i]);
     }
   }
-  // columns are spaced by what must fit between them: the names of the tools on the shortest roads
+  // columns are spaced by what must fit between them: the names of the functions on the shortest roads
   const nw = n => measure(label(n), isSrc(n) ? SRC_FONT : isHub(n) ? HUB_FONT : NODE_FONT), half = c => Math.max(...c.map(nw)) / 2 + 10;
   const need = G.cols.slice(1).map((c, i) => Math.max(60, ...G.edges.filter(e => colOf[e.s] === i && colOf[e.d] === i + 1)
-    .map(e => nw(e.s) / 2 + (e.spoke ? 0 : Math.max(...e.tools.map(t => measure(t.name, EDGE_FONT)))) + nw(e.d) / 2 + 22)));
+    .map(e => nw(e.s) / 2 + (e.spoke ? 0 : Math.max(...e.fns.map(t => measure(t.name, EDGE_FONT)))) + nw(e.d) / 2 + 22)));
   const xl = half(G.cols[0]), xr = W - half(G.cols[nc - 1]), k = (xr - xl) / (need.reduce((a, b) => a + b, 0) || 1);
   const xs = [xl]; need.forEach(g => xs.push(xs.at(-1) + g * k));
   G.cols.forEach((col, r) => col.forEach(n => { P[n] = { x: nc > 1 ? xs[r] : W / 2, y: rowY(row[n]), w: nw(n) }; }));
-  const u = uses(), wt = e => 1.1 + Math.min(2.4, Math.log2(1 + e.tools.reduce((a, t) => a + (u[t.name] || 0), 0)) * .7);
+  const u = uses(), wt = e => 1.1 + Math.min(2.4, Math.log2(1 + e.fns.reduce((a, t) => a + (u[t.name] || 0), 0)) * .7);
   // labels go at the first spot along their road that overlaps no type and no other label
   const boxes = G.nodes.map(n => ({ x0: P[n].x - P[n].w / 2 - 4, x1: P[n].x + P[n].w / 2 + 4, y0: P[n].y - 10, y1: P[n].y + 10 }));
   const free = b => !boxes.some(o => b.x0 < o.x1 && o.x0 < b.x1 && b.y0 < o.y1 && o.y0 < b.y1);
   const bez = (c, t) => { const m = 1 - t; return [0, 1].map(k => m * m * m * c[0][k] + 3 * m * m * t * c[1][k] + 3 * m * t * t * c[2][k] + t * t * t * c[3][k]); };
   const names = (g, e, c, ts) => {
-    const n = e.tools.length, w = Math.max(...e.tools.map(t => measure(t.name, EDGE_FONT))) + 8, h = n * 12;
+    const n = e.fns.length, w = Math.max(...e.fns.map(t => measure(t.name, EDGE_FONT))) + 8, h = n * 12;
     let at = bez(c, ts[0]), placed = false;
     for (const dy of [0, h + 6, -10, h + 16]) {               // on the road, hanging under it, then lifted clear of names
       for (const t of ts) { const [x, y0] = bez(c, t), y = y0 + dy, b = { x0: x - w / 2, x1: x + w / 2, y0: y - h - 2, y1: y - 1 }; if (free(b)) { at = [x, y]; boxes.push(b); placed = true; break; } }
@@ -283,9 +283,9 @@ function draw() {
     }
     if (!placed) boxes.push({ x0: at[0] - w / 2, x1: at[0] + w / 2, y0: at[1] - h - 2, y1: at[1] - 1 });
     const t = el("text", { x: at[0], y: at[1] - 4 - (n - 1) * 12, "text-anchor": "middle" }, g);
-    e.tools.forEach((tool, i) => {
-      const s = el("tspan", { class: "t", "data-tool": tool.name, x: at[0], dy: i ? 12 : 0 }, t); s.textContent = tool.name;
-      s.addEventListener("click", ev => { ev.stopPropagation(); openTool(tool, subject && fits(subject.type, tool.input) ? subject.path : undefined); });
+    e.fns.forEach((fn, i) => {
+      const s = el("tspan", { class: "t", "data-fn": fn.name, x: at[0], dy: i ? 12 : 0 }, t); s.textContent = fn.name;
+      s.addEventListener("click", ev => { ev.stopPropagation(); openFn(fn, subject && fits(subject.type, fn.input) ? subject.path : undefined); });
     });
   };
   const arrow = (g, x, y, ang) => el("path", { class: "arrow", d: "M0,0 L-6,-3 L-6,3 Z", transform: `translate(${x},${y}) rotate(${ang})` }, g);
@@ -299,7 +299,7 @@ function draw() {
   for (const e of G.loops) {                                 // refinements: same type in and out
     const a = P[e.s], g = el("g", { class: "e", "data-s": e.s, "data-d": e.d }, svg), x = a.x;
     // above the type, or below it when the names would collide there
-    const w = Math.max(...e.tools.map(t => measure(t.name, EDGE_FONT))) + 8, h = e.tools.length * 12;
+    const w = Math.max(...e.fns.map(t => measure(t.name, EDGE_FONT))) + 8, h = e.fns.length * 12;
     const up = a.y - 40 - h > 0 && free({ x0: x - w / 2, x1: x + w / 2, y0: a.y - 37 - h, y1: a.y - 12 }), sg = up ? -1 : 1, y = a.y + sg * 11;
     const c = [[x - 9, y], [x - 30, y + sg * 34], [x + 30, y + sg * 34], [x + 9, y]];
     el("path", { d: `M${c[0]} C${c[1]} ${c[2]} ${c[3]}`, "stroke-width": wt(e) }, g);
@@ -338,7 +338,7 @@ function draw() {
     el("line", { class: "rule", x1: p.x - p.w / 2, x2: p.x + p.w / 2, y1: p.y + 9, y2: p.y + 9 }, g);
     g.addEventListener("mouseenter", () => { hover = n; light(); });
     g.addEventListener("mouseleave", () => { hover = null; light(); });
-    g.addEventListener("click", () => isHub(n) ? openTool(G.hubs.find(h => h.id === n).tool, subject?.path) : clickNode(n));
+    g.addEventListener("click", () => isHub(n) ? openFn(G.hubs.find(h => h.id === n).fn, subject?.path) : clickNode(n));
   }
   light();
 }
@@ -350,7 +350,7 @@ function light() {
   const path = start && goal ? route(start, goal) : null;
   if (path) {
     litN = new Set([start, ...path.map(e => e.d), ...path.filter(e => e.hub).map(e => "#" + e.hub.name)]);
-    litE = new Set(all.filter(e => path.includes(e) || path.some(pe => pe.hub && pe.hub === e.tools?.[0] && e.spoke && (e.s === pe.s || e.d === pe.d))));
+    litE = new Set(all.filter(e => path.includes(e) || path.some(pe => pe.hub && pe.hub === e.fns?.[0] && e.spoke && (e.s === pe.s || e.d === pe.d))));
   } else if (hover && isHub(hover)) {
     const h = G.hubs.find(h => h.id === hover);
     litN = new Set([hover, ...h.ins, ...(h.out ? [h.out] : [])]); litE = new Set(all.filter(e => e.spoke && (e.s === hover || e.d === hover)));
@@ -359,7 +359,7 @@ function light() {
     for (const h of G.hubs) if (h.ins.some(n => litN.has(n))) litN.add(h.id);
     litE = new Set(all.filter(e => litN.has(e.s) && litN.has(e.d)));
   } else if (q) {
-    litE = new Set(all.filter(e => e.tools.some(t => score(t, q) > 0)));
+    litE = new Set(all.filter(e => e.fns.some(t => score(t, q) > 0)));
     litN = new Set([...litE].flatMap(e => [e.s, e.d]));
   }
   svg.querySelectorAll(".e").forEach(g => {
@@ -399,8 +399,8 @@ function panel() {
   const item = (html, act) => { rows.push(act); const i = rows.length - 1; return `<div class="item${i === sel ? " on" : ""}" data-i="${i}">${html}</div>`; };
   let html = "";
   if (q) {
-    const hits = tools.map(t => [score(t, q), t]).filter(([s]) => s > 0).sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name));
-    html = hits.map(([, t]) => item(`<span class="name">${hl(t.name, q)}</span><span class="type">${esc(sig(t))}</span><span class="desc">${esc(t.desc)}</span>`, () => openTool(t))).join("")
+    const hits = fns.map(t => [score(t, q), t]).filter(([s]) => s > 0).sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name));
+    html = hits.map(([, t]) => item(`<span class="name">${hl(t.name, q)}</span><span class="type">${esc(sig(t))}</span><span class="desc">${esc(t.desc)}</span>`, () => openFn(t))).join("")
       || `<div class="hint">No match</div>`;
   } else if (start && goal) {
     const path = route(start, goal);
@@ -410,13 +410,13 @@ function panel() {
   } else if (start) {
     const dests = Object.keys(reach(start)).filter(n => n !== start)
       .map(n => [n, route(start, n)]).sort((a, b) => a[1].length - b[1].length || a[0].localeCompare(b[0]));
-    const loops = [...G.loops.filter(e => e.s === start).flatMap(e => e.tools), ...G.hubs.filter(h => !h.out && h.ins.includes(start)).map(h => h.tool)];
+    const loops = [...G.loops.filter(e => e.s === start).flatMap(e => e.fns), ...G.hubs.filter(h => !h.out && h.ins.includes(start)).map(h => h.fn)];
     html = dests.map(([n, p]) => item(`<span class="name mono" style="font-weight:500">${esc(n)}</span><span class="via">${viaHTML(p)}</span>`, () => { goal = n; light(); panel(); })).join("")
-      + loops.map(t => item(`<span class="name mono" style="font-weight:500">${esc(start)}</span><span class="via">refine with <b>${esc(t.name)}</b></span>`, () => openTool(t, subject?.path))).join("");
+      + loops.map(t => item(`<span class="name mono" style="font-weight:500">${esc(start)}</span><span class="via">refine with <b>${esc(t.name)}</b></span>`, () => openFn(t, subject?.path))).join("");
     if (!dests.length && !loops.length) html = `<div class="hint">Nothing takes ${esc(start)} yet.</div>`;
   } else {
-    const rec = recent().map(r => [r, tools.find(t => t.name === r.tool)]).filter(([, t]) => t);
-    html = rec.slice(0, 4).map(([r, t]) => item(`<span class="name">${esc(t.name)}</span><span class="type">${esc(r.input ? home(r.input) : "")}</span>`, () => openTool(t, r.input, r.opts))).join("");
+    const rec = recent().map(r => [r, fns.find(t => t.name === r.fn)]).filter(([, t]) => t);
+    html = rec.slice(0, 4).map(([r, t]) => item(`<span class="name">${esc(t.name)}</span><span class="type">${esc(r.input ? home(r.input) : "")}</span>`, () => openFn(t, r.input, r.opts))).join("");
   }
   box.innerHTML = html;
   sel = Math.min(sel, Math.max(rows.length - 1, 0));
@@ -425,18 +425,18 @@ function panel() {
     e.onclick = () => rows[+e.dataset.i]?.();
   });
   $("#go")?.addEventListener("click", runRoute);
-  box.querySelectorAll(".step").forEach(s => s.onclick = () => openTool(pick(route(start, goal)[+s.dataset.i])));
+  box.querySelectorAll(".step").forEach(s => s.onclick = () => openFn(pick(route(start, goal)[+s.dataset.i])));
 }
 function mark() { document.querySelectorAll("#panel .item").forEach(e => e.classList.toggle("on", +e.dataset.i === sel)); document.querySelector("#panel .item.on")?.scrollIntoView({ block: "nearest" }); }
 
-// ---- running: one step, a route, or a tool from its form ----------------------------------
+// ---- running: one step, a route, or a function from its form ----------------------------------
 const tidy = s => s.split("\n").map(l => l.split("\r").filter(Boolean).pop() ?? "").join("\n");
 async function runStep(t, input, opts, flags, onText, signal) {
   let text = "", code = null;
   native("busy", true);
   try {
     const res = await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json", "X-FKit": "1" }, signal,
-      body: JSON.stringify({ tool: t.name, input, opts: Object.fromEntries(Object.entries(opts || {}).filter(([k, v]) => typeof v === "string" && !k.startsWith("__"))), flags: flags || [] }) });
+      body: JSON.stringify({ fn: t.name, input, opts: Object.fromEntries(Object.entries(opts || {}).filter(([k, v]) => typeof v === "string" && !k.startsWith("__"))), flags: flags || [] }) });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
     const rd = res.body.getReader(), dec = new TextDecoder();
     for (;;) { const { value, done } = await rd.read(); if (done) break; text += dec.decode(value, { stream: true }); onText?.(text); }
@@ -444,7 +444,7 @@ async function runStep(t, input, opts, flags, onText, signal) {
   } catch (e) { text += "\n" + (e.name === "AbortError" ? "stopped" : e.message); code = -1; }
   native("busy", false);
   text = text.replace(/\n?\[exit \d+\]\s*$/, "");
-  if (code === 0) { used(t.name); remember({ tool: t.name, input, opts, at: Date.now() }); }
+  if (code === 0) { used(t.name); remember({ fn: t.name, input, opts, at: Date.now() }); }
   return { code, text, path: [...text.matchAll(/^output: (.+)$/gm)].map(m => m[1].trim()).at(-1) };
 }
 
@@ -496,13 +496,13 @@ function result(box, t, r) {
   box.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
-// ---- a single tool: its form, from its header ---------------------------------------------
-function openTool(t, input, opts) {
-  view = "tool"; current = t; $("#mapview").hidden = true; const tv = $("#toolview"); tv.hidden = false;
+// ---- a single function: its form, from its header ---------------------------------------------
+function openFn(t, input, opts) {
+  view = "fn"; current = t; $("#mapview").hidden = true; const tv = $("#fnview"); tv.hidden = false;
   const saved = { ...savedOpts(t.name), ...(opts || {}) }, isText = t.input.split("/")[0] === "text";
   tv.innerHTML = `
-    <div class="tool-head"><button class="back" title="Back (esc)">‹</button><h2>${esc(t.name)}</h2><span class="type">${esc(sig(t))}</span></div>
-    <div class="tool-desc">${esc(t.desc)}</div>
+    <div class="fn-head"><button class="back" title="Back (esc)">‹</button><h2>${esc(t.name)}</h2><span class="type">${esc(sig(t))}</span></div>
+    <div class="fn-desc">${esc(t.desc)}</div>
     <div class="card"><form id="f">
       <label>${isText ? "Input" : esc(t.input)}
         <span class="with-pick"><input type="text" id="in" value="${esc(input ? home(input) : isText ? saved.__input ?? "" : "")}" placeholder="${isText ? "" : "path, or drop a file"}">
@@ -515,10 +515,10 @@ function openTool(t, input, opts) {
   tv.querySelector(".back").onclick = back;
   tv.querySelectorAll(".seg").forEach(s => s.querySelectorAll("button").forEach(b => b.onclick = () => s.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))));
   $("#pick")?.addEventListener("click", async () => { const { path } = await (await post("/api/pick", { kind: pickKind(t), near: $("#in").value })).json(); if (path) $("#in").value = home(path); });
-  $("#f").onsubmit = e => { e.preventDefault(); runTool(); };
+  $("#f").onsubmit = e => { e.preventDefault(); runFn(); };
   (input || isText ? $("#run") : $("#in")).focus();
 }
-async function runTool() {
+async function runFn() {
   if (running) return;
   const t = current, opts = {}, flags = [];
   document.querySelectorAll("#f [data-flag]").forEach(e => {
@@ -536,10 +536,10 @@ async function runTool() {
 }
 
 // ---- navigation, keys, drops ------------------------------------------------------------
-function showMap() { view = "map"; $("#toolview").hidden = true; $("#mapview").hidden = false; draw(); panel(); }
+function showMap() { view = "map"; $("#fnview").hidden = true; $("#mapview").hidden = false; draw(); panel(); }
 function back() {
   if (running) return running.abort();
-  if (view === "tool") return showMap();
+  if (view === "fn") return showMap();
   if ($("#q").value) { $("#q").value = ""; sel = 0; light(); panel(); return; }
   if (goal) { goal = null; light(); panel(); return; }
   if (start) { start = null; subject = null; light(); panel(); return; }
@@ -560,7 +560,7 @@ async function setSubject(path) {
 $("#q").addEventListener("input", () => { sel = 0; if (view !== "map") showMap(); light(); panel(); });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") { e.preventDefault(); back(); return; }
-  if (e.key === "Enter" && e.metaKey) { e.preventDefault(); view === "tool" ? runTool() : start && goal && runRoute(); return; }
+  if (e.key === "Enter" && e.metaKey) { e.preventDefault(); view === "fn" ? runFn() : start && goal && runRoute(); return; }
   if (view !== "map") return;
   if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, rows.length - 1); mark(); }
   else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(sel - 1, 0); mark(); }
@@ -574,7 +574,7 @@ document.addEventListener("drop", e => { e.preventDefault(); depth = 0; document
 window.addEventListener("resize", () => view === "map" && draw());
 
 window.drop = paths => { const p = paths[0]; if (!p) return;
-  if (view === "tool" && !running && $("#in")) { $("#in").value = home(p); return; }
+  if (view === "fn" && !running && $("#in")) { $("#in").value = home(p); return; }
   setSubject(p); };
 window.focusSearch = () => { if (view === "map") $("#q").focus(); };
 let version = null;
@@ -582,15 +582,15 @@ async function load() {
   const { v } = await (await fetch("/api/palette-version")).json().catch(() => ({}));
   if (version && v && v !== version && !running) return location.reload();   // the page itself changed
   version ??= v;
-  tools = await (await fetch("/api/tools")).json(); G = build(); if (view === "map") { draw(); panel(); }
+  fns = await (await fetch("/api/functions")).json(); G = build(); if (view === "map") { draw(); panel(); }
 }
 window.reload = load;
-// links: #drop=<path>, #from=<type>&to=<type>, #hover=<type>, #tool=<name>&in=<path>&run=1
+// links: #drop=<path>, #from=<type>&to=<type>, #hover=<type>, #fn=<name>&in=<path>&run=1
 load().then(() => { const h = new URLSearchParams(location.hash.slice(1));
   if (h.get("drop")) window.drop([h.get("drop")]);
   if (h.get("from")) { start = h.get("from"); goal = h.get("to"); light(); panel(); }
   if (h.get("hover")) { hover = h.get("hover"); light(); }
-  const t = tools.find(t => t.name === h.get("tool")); if (t) { openTool(t, h.get("in") || undefined); if (h.get("run")) runTool(); } });
+  const t = fns.find(t => t.name === h.get("fn")); if (t) { openFn(t, h.get("in") || undefined); if (h.get("run")) runFn(); } });
 </script>
 </body>
 </html>

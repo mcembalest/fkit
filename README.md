@@ -1,20 +1,20 @@
 # FKit
 
-A wallet of typed functions. Each tool takes one input and returns one result, and can be
+A wallet of typed functions. Each function takes one input and returns one result, and can be
 written in any language. `fk` runs them from the command line, in pipes, or from a form in the GUI.
 
 ```
-fk                                   # list tools
+fk                                   # list functions
 fk sig                               # every signature
 fk csv-to-ds -t species penguins.csv | fk train -a forest - | fk evaluate -
 fk check csv-to-ds train evaluate    # does this pipe fit?
 fk verify                            # test everything (seconds)
 ```
 
-Needs bash and bun, plus whatever a tool's body runs (uv for Python tools, ffmpeg for video).
+Needs bash and bun, plus whatever a function's body runs (uv for Python functions, ffmpeg for video).
 Results go to `~/fkit-data` (`FK_DATA`), downloads to `~/.cache/fkit`.
 
-## Tools
+## Functions
 
 ```
 data      dataset-get  text -> dataset     ds-sample ds-scale  dataset -> dataset
@@ -35,7 +35,7 @@ The forall-bench token comes from `FORALL_API_TOKEN`, the Keychain item `forall-
 
 ## Signatures
 
-Each tool has a signature, written at the top of its file:
+Each function has a signature, written at the top of its file:
 
 ```
 # input: csv
@@ -43,26 +43,26 @@ Each tool has a signature, written at the top of its file:
 ```
 
 `fk` checks the signature on every run, and `fk check a b c` checks that a pipe fits before you run
-it. `json/metrics` is a kind of `json`, and `text` is a value you type rather than a file. A tool
+it. `json/metrics` is a kind of `json`, and `text` is a value you type rather than a file. A function
 can take several types (`video|csv|file`), and `returns: same` means it gives back what it took.
 When a function needs to handle something new, add the type to its signature instead of writing
-a new tool.
+a new function.
 
-Tools never overwrite their input. In a pipe, `-` takes the previous tool's result:
+Functions never overwrite their input. In a pipe, `-` takes the previous function's result:
 `fk chunk -n 2 clip.mp4 | fk shuffle - | fk shuffle-render -`.
 
 ## Menu bar
 
 ```
-apps/build.sh fkit     # the map of every tool (⌥⌘K); drop a file to see where it can go
+apps/build.sh fkit     # the map of every function (⌥⌘K); drop a file to see where it can go
 apps/build.sh usage    # Claude Code spend, battery, processes left running
 ```
 
-`fk gui` opens the same tools in a browser.
+`fk gui` opens the same functions in a browser.
 
-## Add a tool
+## Add a function
 
-`fk new name` starts one from `template.sh`. For a Python tool, the body is one line,
+`fk new name` starts one from `template.sh`. For a Python function, the body is one line,
 `exec "$(dirname "$0")/../lib/<module>.py" "$0" "$@"`, and the module defines a function named
-after the tool. Modules are grouped by dependency: `data.py` (numpy, torch), `machine.py`
+after the function. Modules are grouped by dependency: `data.py` (numpy, torch), `machine.py`
 (standard library).

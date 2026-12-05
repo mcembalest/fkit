@@ -1,5 +1,5 @@
-// bun test lib/   (or: fk verify) — fk's own behavior, on two small tools made here (FK_TOOLS),
-// so these tests don't depend on which tools the kit holds.
+// bun test lib/   (or: fk verify) — fk's own behavior, on two small functions made here (FK_FUNCTIONS),
+// so these tests don't depend on which functions the kit holds.
 // Runs fk with /bin/bash, the bash 3.2 that macOS ships, which fk must keep working on.
 import { afterAll, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -7,17 +7,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const dir = mkdtempSync(join(tmpdir(), "fk-test-"));
-const tools = join(dir, ".tools");
-mkdirSync(tools);
+const fns = join(dir, ".functions");
+mkdirSync(fns);
 writeFileSync(join(dir, "x.txt"), "hello\nworld\n");
 mkdirSync(join(dir, "d"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-function tool(name: string, body: string) {
-  writeFileSync(join(tools, name + ".sh"), body); chmodSync(join(tools, name + ".sh"), 0o755);
+function fn(name: string, body: string) {
+  writeFileSync(join(fns, name + ".sh"), body); chmodSync(join(fns, name + ".sh"), 0o755);
 }
 // count: file -> text, with a choice option
-tool("count", `#!/usr/bin/env bash
+fn("count", `#!/usr/bin/env bash
 # desc: Count lines or bytes of a file.
 # input: file
 # returns: text
@@ -30,7 +30,7 @@ shift $((OPTIND - 1)); in=\${1:?usage: count [-a lines|bytes] file}
 if [ "$a" = bytes ]; then wc -c < "$in" | tr -d ' '; else wc -l < "$in" | tr -d ' '; fi
 `);
 // copy: file -> file, refuses to overwrite
-tool("copy", `#!/usr/bin/env bash
+fn("copy", `#!/usr/bin/env bash
 # desc: Copy a file (never over an existing one).
 # input: file
 # returns: file
@@ -48,7 +48,7 @@ cp "$in" "$out"; echo "output: $out"
 const FK = join(import.meta.dir, "..", "fk");
 function sh(line: string) {
   const p = Bun.spawnSync(["/bin/bash", "-c", `fk() { /bin/bash "$FK" "$@"; }; ${line}`],
-    { cwd: dir, env: { ...process.env, FK, FK_TOOLS: tools }, stdin: "ignore" });
+    { cwd: dir, env: { ...process.env, FK, FK_FUNCTIONS: fns }, stdin: "ignore" });
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
 }
 
@@ -62,7 +62,7 @@ test("an unknown option, a missing value or a second input is an error, not igno
     expect([line, sh(line).code]).toEqual([line, 1]);
 });
 
-test("no arguments: the tool's usage, not a bash error", () => {
+test("no arguments: the function's usage, not a bash error", () => {
   const r = sh("fk count");
   expect(r.code).toBe(1);
   expect(r.err).toContain("usage");
@@ -72,7 +72,7 @@ test("the wrong kind of input breaks the contract (exit 2)", () => {
   expect(sh("fk copy d").code).toBe(2);
 });
 
-test("piped, a path-returning tool prints only the path; '-' reads it", () => {
+test("piped, a path-returning function prints only the path; '-' reads it", () => {
   expect(sh("fk copy x.txt | cat").out).toBe("x.txt.copy\n");
   const r = sh("fk copy -o p.txt x.txt | fk copy - -o e.txt");
   expect([r.code, r.out]).toEqual([0, "e.txt\n"]);
@@ -80,7 +80,7 @@ test("piped, a path-returning tool prints only the path; '-' reads it", () => {
 });
 
 test("failures propagate through fk and through pipes", () => {
-  expect(sh("fk copy p.txt -o e.txt").code).toBe(1);                 // e.txt exists: the tool's own exit code
+  expect(sh("fk copy p.txt -o e.txt").code).toBe(1);                 // e.txt exists: the function's own exit code
   expect(sh("fk copy p.txt -o e.txt | cat").out).toBe("");
   expect(sh("set -o pipefail; fk copy nope | fk copy -").code).not.toBe(0);
   expect(sh("fk count - </dev/null").code).toBe(1);                  // '-' with nothing on stdin

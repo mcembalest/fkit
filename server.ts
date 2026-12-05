@@ -1,15 +1,15 @@
-// FKit GUI server: serves index.html and runs the scripts in tools/.
+// FKit GUI server: serves index.html and runs the scripts in functions/.
 // Start with `fk gui` (or `bun server.ts`). Listens on 127.0.0.1 only.
 import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { loadTools, TOOLS } from "./lib/tools.ts";
+import { loadFunctions, FUNCTIONS } from "./lib/functions.ts";
 const PALETTE = join(import.meta.dir, "apps", "fkit", "palette.html");
 
 const HOME = import.meta.dir;
 const PORT = Number(process.env.FK_PORT ?? 4747);
 const URL_BASE = `http://localhost:${PORT}`;
-const OUTPUTS = new Set<string>(); // paths tools returned this session: the only files /api/file serves
+const OUTPUTS = new Set<string>(); // paths functions returned this session: the only files /api/file serves
 const ENV = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${homedir()}/.local/bin:${process.env.PATH ?? ""}` };
 
 // ---- helpers ---------------------------------------------------------------
@@ -22,33 +22,33 @@ async function sh(cmd: string[]) {
 }
 
 function killTree(pid: number) {
-  // fk runs a bash tool that starts ffmpeg or python: stop every descendant, deepest first.
+  // fk runs a bash function that starts ffmpeg or python: stop every descendant, deepest first.
   const kids = new TextDecoder().decode(Bun.spawnSync(["pgrep", "-P", String(pid)]).stdout)
     .split("\n").filter(Boolean).map(Number);
   for (const k of kids) killTree(k);
   try { process.kill(pid, "SIGTERM"); } catch {}
 }
 
-// ---- running a tool, streaming its output ----------------------------------
-async function runTool(body: any, signal: AbortSignal): Promise<Response> {
-  const tool = (await loadTools()).find((t) => t.name === body?.tool);
-  if (!tool) return json({ error: "unknown tool" }, 400);
+// ---- running a function, streaming its output ----------------------------------
+async function runFn(body: any, signal: AbortSignal): Promise<Response> {
+  const fn = (await loadFunctions()).find((t) => t.name === body?.fn);
+  if (!fn) return json({ error: "unknown function" }, 400);
 
   // Expand a leading ~ like a shell would (the GUI passes paths verbatim).
   const expand = (s: string) => s.replace(/^~(?=\/|$)/, homedir());
   const args: string[] = [];
-  for (const o of tool.opts) {
+  for (const o of fn.opts) {
     const v = expand(String(body.opts?.[o.flag] ?? "").trim());
     if (v && o.choices && !o.choices.includes(v)) return json({ error: `${o.label}: must be one of ${o.choices.join(", ")}` }, 400);
     if (v) args.push(o.flag, v);
   }
-  for (const f of tool.flags) if (body.flags?.includes(f.flag)) args.push(f.flag);
+  for (const f of fn.flags) if (body.flags?.includes(f.flag)) args.push(f.flag);
   const input = expand(String(body.input ?? "").trim());
   if (input) args.push(input);
 
   // Through fk, so the GUI gets the same input/return contracts as the shell; FK_LOG keeps
   // the full log (with its "output:" line) on stdout.
-  const proc = Bun.spawn([join(HOME, "fk"), tool.name, ...args], {
+  const proc = Bun.spawn([join(HOME, "fk"), fn.name, ...args], {
     cwd: homedir(), env: { ...ENV, FK_LOG: "1" }, stdout: "pipe", stderr: "pipe",
   });
   const stop = () => killTree(proc.pid);
@@ -88,8 +88,8 @@ async function handle(req: Request): Promise<Response> {
   if (req.method === "GET" && url.pathname === "/palette") return new Response(Bun.file(PALETTE), { headers: { "Cache-Control": "no-store" } });
   // the page's version: it reloads itself when the file changed since it loaded
   if (req.method === "GET" && url.pathname === "/api/palette-version") return json({ v: (await stat(PALETTE)).mtimeMs });
-  if (req.method === "GET" && url.pathname === "/api/tools") return json(await loadTools());
-  if (req.method === "GET" && url.pathname === "/api/file") { // previews: only files a tool returned
+  if (req.method === "GET" && url.pathname === "/api/functions") return json(await loadFunctions());
+  if (req.method === "GET" && url.pathname === "/api/file") { // previews: only files a function returned
     const p = url.searchParams.get("path") ?? "";
     return OUTPUTS.has(p) ? new Response(Bun.file(p)) : new Response("not found", { status: 404 });
   }
@@ -98,7 +98,7 @@ async function handle(req: Request): Promise<Response> {
   const body = await req.json().catch(() => ({}));
   switch (url.pathname) {
     case "/api/run":
-      return runTool(body, req.signal);
+      return runFn(body, req.signal);
     case "/api/pick": { // native macOS dialog; kind = video | file | folder
       const choose =
         body.kind === "folder" ? 'choose folder with prompt "Choose a folder"'
@@ -145,8 +145,8 @@ async function handle(req: Request): Promise<Response> {
       await sh(["open", p]);
       return json({ ok: true });
     }
-    case "/api/open-tools":
-      await sh(["open", TOOLS]);
+    case "/api/open-functions":
+      await sh(["open", FUNCTIONS]);
       return json({ ok: true });
   }
   return new Response("not found", { status: 404 });

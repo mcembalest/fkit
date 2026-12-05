@@ -27,12 +27,12 @@
   }
   aside { border-right: 1px solid var(--border); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
   .brand { font-weight: 600; font-size: 14px; padding: 0 8px 10px; letter-spacing: -0.01em; }
-  .tool-btn {
+  .fn-btn {
     text-align: left; background: none; border: 0; color: var(--fg); font: inherit;
     padding: 5px 8px; border-radius: 6px; cursor: pointer;
   }
-  .tool-btn:hover { background: var(--muted-bg); }
-  .tool-btn.active { background: var(--muted-bg); font-weight: 500; }
+  .fn-btn:hover { background: var(--muted-bg); }
+  .fn-btn.active { background: var(--muted-bg); font-weight: 500; }
   aside .spacer { flex: 1; }
   aside .btn { margin-top: 4px; }
   main { padding: 22px 26px; overflow: auto; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -93,10 +93,10 @@
 <body>
 <aside>
   <div class="brand">FKit</div>
-  <div id="tools"></div>
+  <div id="fns"></div>
   <div class="spacer"></div>
-  <button class="btn" id="reload">Reload tools</button>
-  <button class="btn" id="openTools">Open tools folder</button>
+  <button class="btn" id="reload">Reload functions</button>
+  <button class="btn" id="openFunctions">Open functions folder</button>
 </aside>
 <main>
   <div>
@@ -137,29 +137,29 @@ const store = {
 };
 const isNum = (s) => /^-?\d*\.?\d+$/.test(s);
 
-let tools = [], current = null, controller = null, outputPath = null, logText = "";
+let fns = [], current = null, controller = null, outputPath = null, logText = "";
 
-async function loadTools() {
-  tools = await (await fetch("/api/tools")).json();
-  const nav = $("tools");
+async function loadFunctions() {
+  fns = await (await fetch("/api/functions")).json();
+  const nav = $("fns");
   nav.innerHTML = "";
-  for (const t of tools) {
-    const b = el("button", "tool-btn", t.name);
+  for (const t of fns) {
+    const b = el("button", "fn-btn", t.name);
     b.onclick = () => select(t.name);
     nav.appendChild(b);
   }
-  const last = store.get("fk.tool");
-  select(tools.some((t) => t.name === last) ? last : tools[0]?.name);
+  const last = store.get("fk.fn");
+  select(fns.some((t) => t.name === last) ? last : fns[0]?.name);
 }
 
 // Build the smallest control that fits each option:
 //   fixed choices -> segmented toggle, numeric default -> narrow box,
 //   anything else -> text field that takes the spare width, flag -> switch.
 function select(name) {
-  current = tools.find((t) => t.name === name);
+  current = fns.find((t) => t.name === name);
   if (!current) return;
-  store.set("fk.tool", name);
-  document.querySelectorAll(".tool-btn").forEach((b) => b.classList.toggle("active", b.textContent === name));
+  store.set("fk.fn", name);
+  document.querySelectorAll(".fn-btn").forEach((b) => b.classList.toggle("active", b.textContent === name));
   $("title").textContent = current.name;
   const textInput = current.input === "text";
   $("input").placeholder = textInput ? "Input — type a value (see the description)"
@@ -262,7 +262,7 @@ async function run() {
   controller = new AbortController();
   let code = null;
   try {
-    const res = await post("/api/run", { tool: current.name, input, opts, flags });
+    const res = await post("/api/run", { fn: current.name, input, opts, flags });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     controller.signal.addEventListener("abort", () => reader.cancel());
@@ -287,8 +287,8 @@ async function run() {
 
 $("run").onclick = run;
 $("stop").onclick = () => controller?.abort();
-$("reload").onclick = loadTools;
-$("openTools").onclick = () => post("/api/open-tools");
+$("reload").onclick = loadFunctions;
+$("openFunctions").onclick = () => post("/api/open-functions");
 $("reveal").onclick = () => outputPath && post("/api/reveal", { path: outputPath });
 $("pick").onclick = async () => {
   const { path } = await (await post("/api/pick", { kind: (current?.input || "file").split("/")[0], near: $("input").value })).json();
@@ -296,7 +296,7 @@ $("pick").onclick = async () => {
 };
 $("input").value = store.get("fk.input") || "";
 $("input").addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
-loadTools();
+loadFunctions();
 </script>
 </body>
 </html>

@@ -3,7 +3,7 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""FKit's order tools: chunk and shuffle anything ordered. Standard library only (ffmpeg for video).
+"""FKit's order functions: chunk and shuffle anything ordered. Standard library only (ffmpeg for video).
 
 The order of a thing is its pieces: a video's spans of time, a CSV's rows, a file's lines, a
 chunks folder's files. chunk cuts the pieces out; shuffle scrambles them and keeps the type.

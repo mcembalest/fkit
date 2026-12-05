@@ -1,4 +1,4 @@
-"""One progress bar for every fk tool, drawn on stderr.
+"""One progress bar for every fk function, drawn on stderr.
 
     from progress import Bar
     with Bar(total_bytes, "mnist.npz", unit="B") as bar:

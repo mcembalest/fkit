@@ -1,16 +1,16 @@
-// Tool signatures: parsed from the header comments of tools/*.sh (see template.sh).
+// Fn signatures: parsed from the header comments of functions/*.sh (see template.sh).
 // Shared by the GUI server and `fk sig` / `fk check`.
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 export type Opt = { flag: string; label: string; default: string; choices?: string[]; pick?: "folder" | "file" };
 export type Flag = { flag: string; label: string };
-export type Tool = { name: string; desc: string; input: string; from?: string; old?: string; returns: string; opts: Opt[]; flags: Flag[] };
+export type Fn = { name: string; desc: string; input: string; from?: string; old?: string; returns: string; opts: Opt[]; flags: Flag[] };
 
-export const TOOLS = join(import.meta.dir, "..", "tools");
+export const FUNCTIONS = join(import.meta.dir, "..", "functions");
 
-export function parseTool(file: string, text: string): Tool {
-  const t: Tool = { name: file.replace(/\.sh$/, ""), desc: "", input: "file", returns: "", opts: [], flags: [] };
+export function parseFunction(file: string, text: string): Fn {
+  const t: Fn = { name: file.replace(/\.sh$/, ""), desc: "", input: "file", returns: "", opts: [], flags: [] };
   for (const line of text.split("\n")) {
     if (!line.startsWith("#")) {
       if (line.trim()) break;
@@ -36,18 +36,18 @@ export function parseTool(file: string, text: string): Tool {
   return t;
 }
 
-export async function loadTools(): Promise<Tool[]> {
-  const names = (await readdir(TOOLS)).filter((n) => n.endsWith(".sh")).sort();
-  return Promise.all(names.map(async (n) => parseTool(n, await Bun.file(join(TOOLS, n)).text())));
+export async function loadFunctions(): Promise<Fn[]> {
+  const names = (await readdir(FUNCTIONS)).filter((n) => n.endsWith(".sh")).sort();
+  return Promise.all(names.map(async (n) => parseFunction(n, await Bun.file(join(FUNCTIONS, n)).text())));
 }
 
 // Types are words, refined with "/": json/metrics is a json, which is a file.
 // "returns: same" gives back the type it was given (see returned()).
-export const returned = (t: Tool, given: string) => (t.returns === "same" ? given : t.returns);
+export const returned = (t: Fn, given: string) => (t.returns === "same" ? given : t.returns);
 // A value of type `have` can be passed where `want` is expected when `want` is `have`
 // or one of its prefixes; `file` takes anything that is a path to a file
 // (not a folder, and not `text`, which is data on stdout rather than a path).
-// A tool may take several types (video|csv|file); a value with several possible types fits if any does.
+// A function may take several types (video|csv|file); a value with several possible types fits if any does.
 export function fits(have: string, want: string): boolean {
   if (!have || !want) return false;
   if (have.includes("|") || want.includes("|"))
