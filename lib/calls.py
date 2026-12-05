@@ -285,7 +285,7 @@ def media(p: Path, thumb, small=False):
     return f'<video src="{u}"{poster} controls preload="none"></video>'
 
 
-def view(p: Path, thumb):
+def view(p: Path, thumb, src=None):
     """What came out, as a picture where there is one."""
     if not p.exists():
         return ""
@@ -307,17 +307,22 @@ def view(p: Path, thumb):
         except (OSError, UnicodeDecodeError, csv.Error):
             return f'<p class="dim">{size(p.stat().st_size)}</p>'
         head, body = (rows[0], rows[1:]) if rows else ([], [])
-        extra = ""
+        extra, total = "", len(rows) - 1 if rows else 0
         if "answer" in head:                    # a decision's table: the rarest answers first, where the news is
             k = head.index("answer"); n = {}
             for r in body:
                 n[r[k] if k < len(r) else ""] = n.get(r[k] if k < len(r) else "", 0) + 1
             body = sorted(body, key=lambda r: n.get(r[k] if k < len(r) else "", 0))
             extra = " · " + " · ".join(f"{a} {c}" for a, c in sorted(n.items(), key=lambda x: -x[1]))
-        cell = lambda v: e(v if len(v) <= 40 else v[:37] + "…")
+            text = _texts(src)                  # what was judged, beside its answer
+            if text and "id" in head:
+                i = head.index("id")
+                head = head[:1] + ["text"] + head[1:]
+                body = [r[:1] + [text.get(r[i], "")] + r[1:] for r in body[:4]]
+        cell = lambda v: e(v if len(v) <= 36 else v[:33] + "…")
         t = "<tr>" + "".join(f"<th>{cell(h)}</th>" for h in head[:8]) + "</tr>"
         t += "".join("<tr>" + "".join(f"<td>{cell(v)}</td>" for v in r[:8]) + "</tr>" for r in body[:4])
-        return f'<div class="tbl"><table>{t}</table></div><p class="dim">{len(body)} rows{e(extra)}</p>'
+        return f'<div class="tbl"><table>{t}</table></div><p class="dim">{total} rows{e(extra)}</p>'
     if ext == ".json":
         try:
             txt = p.read_text()[:400]
@@ -325,6 +330,18 @@ def view(p: Path, thumb):
             txt = ""
         return f"<pre>{e(txt)}</pre>"
     return f'<p class="dim">{e(p.name)} · {size(p.stat().st_size)}</p>'
+
+
+def _texts(src):
+    """{id: text} from a CSV input with a text column (ids as decide numbers them: the id column, else the row)."""
+    try:
+        with open(src, newline="") as f:
+            rows = list(csv.DictReader(f))
+    except (OSError, TypeError, UnicodeDecodeError, csv.Error):
+        return {}
+    if not rows or "text" not in rows[0]:
+        return {}
+    return {(r.get("id") or str(n)): r["text"] for n, r in enumerate(rows)}
 
 
 def page(limit=None):
@@ -369,7 +386,8 @@ def page(limit=None):
         if c.get("usd"):
             meta.append(f'${c["usd"]:.3f}')
         bad = c.get("status", 0) != 0
-        views = "".join(v for v in (view(o, thumb) for o in outs[:2]) if v)
+        src = c["input"] if c.get("input_is_path") else None
+        views = "".join(v for v in (view(o, thumb, src) for o in outs[:2]) if v)
         note = "" if views or not c.get("note") else f'<pre class="note">{e(c["note"])}</pre>'
         key = (c["fn"], c.get("session"), c.get("caller"), c["time"][:10])
         if not views and cards and cards[-1][0] == key and cards[-1][2]:
