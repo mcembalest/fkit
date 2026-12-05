@@ -12,8 +12,4 @@ functions/shuffle-render.sh
 functions/shuffle-report.sh
 functions/shuffle-score.sh
 functions/submission-render.sh
-# GUI: kept locally until use shows it is needed
 apps/
-server.ts
-index.html
-FKit.command
