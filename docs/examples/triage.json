@@ -1,0 +1,19 @@
+{
+  "topic": {"type": "choice", "instructions": "What is the customer writing about?",
+    "criteria": {
+      "cards": "getting, activating, delivering, replacing, expiring or linking a card; PIN or passcode",
+      "card payments": "a card payment that was declined, pending, reverted, charged a fee, or made at a wrong rate",
+      "cash and ATMs": "withdrawing cash, an ATM keeping a card, a wrong amount of cash, withdrawal fees",
+      "transfers": "sending or receiving money, direct debits, transfer fees, a failed, pending or cancelled transfer",
+      "top-ups": "adding money by card, bank transfer, cash or cheque; top-up limits, fees and failures",
+      "exchange and currencies": "exchange rates, supported currencies, exchange fees",
+      "account and identity": "verifying identity, personal details, closing the account, age limits, a lost phone",
+      "refunds and disputes": "a refund, a charge they do not recognise, being charged twice"}},
+  "urgent": {"type": "noul", "instructions": "Does the customer need help right away?",
+    "criteria": {"true": "money is missing or was taken, a card is lost or stolen, or they cannot get into their account",
+                 "false": "a question, a fee, a delay they can wait out, or a request for information"}},
+  "fraud": {"type": "noul", "instructions": "Does the customer suspect fraud?",
+    "criteria": {"true": "a payment, withdrawal or charge they say they did not make, or a card or account someone else used",
+                 "false": "a charge they made but question, a fee, a delay, or a lost card with no misuse mentioned"}},
+  "frustrated": {"type": "noul", "instructions": "Does the customer sound frustrated or upset?"}
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["numpy>=2", "pandas>=2", "scikit-learn>=1.5", "torch>=2.5"]
+# dependencies = ["numpy>=2", "pandas>=2", "scikit-learn>=1.5", "torch>=2.5", "matplotlib>=3.9"]
 # ///
 """FKit's data functions: datasets, models, tables and plots.
 
@@ -161,6 +161,8 @@ def ds_sample(inp, opts):
 
 
 def csv_to_ds(inp, opts):
+    """Columns of a CSV as features: numbers as they are, categories one-hot, free text as TF-IDF word
+    features (fit on the training rows only). -T gives a test CSV instead of a random split."""
     import numpy as np, pandas as pd
     from sklearn.model_selection import train_test_split
     need_file(inp, "csv")
@@ -168,20 +170,48 @@ def csv_to_ds(inp, opts):
     tgt = opts["-t"] or df.columns[-1]
     if tgt not in df.columns:
         die(f"no column {tgt}; columns: {', '.join(map(str, df.columns))}")
-    y = df.pop(tgt)
-    cls = (not pd.api.types.is_numeric_dtype(y)) or (pd.api.types.is_integer_dtype(y) and y.nunique() <= 20)
-    X = pd.get_dummies(df, dummy_na=False).astype(np.float32)
-    X = X.fillna(X.mean())
-    meta = dict(name=Path(inp).stem, history=[f"from csv target={tgt}"], image=False,
-                task="classification" if cls else "regression", features=list(map(str, X.columns)))
-    if cls:
-        codes, uniq = pd.factorize(y, sort=True); y = codes.astype("int64"); meta["classes"] = [str(u) for u in uniq]
+    cols = [c.strip() for c in opts.get("-c", "").split(",") if c.strip()] or [c for c in df.columns if c != tgt]
+    if bad := [c for c in cols if c not in df.columns]:
+        die(f"no column {', '.join(bad)}; columns: {', '.join(map(str, df.columns))}")
+    seed = num(opts, "-s", int) or 0
+    if opts.get("-T"):
+        need_file(opts["-T"], "csv")
+        te = pd.read_csv(opts["-T"])
+        if missing := [c for c in cols + [tgt] if c not in te.columns]:
+            die(f"test CSV lacks {', '.join(missing)}")
+        tr = df
     else:
-        y = y.to_numpy(np.float32); meta["classes"] = None
-    frac, seed = num(opts, "-f") or 0.2, num(opts, "-s", int) or 0
-    Xtr, Xte, ytr, yte = train_test_split(X.to_numpy(), y, test_size=frac, random_state=seed,
-                                          stratify=y if cls and np.bincount(y).min() >= 2 else None)
-    log(f"{meta['task']}: {X.shape[1]} features, {len(Xtr)} train / {len(Xte)} test")
+        y0 = df[tgt]
+        strat = y0 if (not pd.api.types.is_numeric_dtype(y0) and y0.value_counts().min() >= 2) else None
+        tr, te = train_test_split(df, test_size=num(opts, "-f") or 0.2, random_state=seed, stratify=strat)
+    cls = (not pd.api.types.is_numeric_dtype(tr[tgt])) or (pd.api.types.is_integer_dtype(tr[tgt]) and tr[tgt].nunique() <= 20)
+    def is_text(c):
+        v = tr[c].dropna().astype(str)
+        return not pd.api.types.is_numeric_dtype(tr[c]) and (v.nunique() > 0.5 * len(v) or v.str.len().median() > 40)
+    text = [c for c in cols if is_text(c)]
+    plain = [c for c in cols if c not in text]
+    parts_tr, parts_te, names = [], [], []
+    if plain:
+        both = pd.get_dummies(pd.concat([tr[plain], te[plain]]), dummy_na=False).astype(np.float32)
+        both = both.fillna(both.mean())
+        parts_tr.append(both.iloc[:len(tr)].to_numpy()); parts_te.append(both.iloc[len(tr):].to_numpy()); names += list(map(str, both.columns))
+    vocab = int(num(opts, "-v", int) or 2000)
+    for c in text:
+        from sklearn.feature_extraction.text import TfidfVectorizer
+        v = TfidfVectorizer(max_features=vocab, ngram_range=(1, 2), sublinear_tf=True, min_df=2)
+        parts_tr.append(v.fit_transform(tr[c].fillna("").astype(str)).toarray().astype(np.float32))
+        parts_te.append(v.transform(te[c].fillna("").astype(str)).toarray().astype(np.float32))
+        names += [f"{c}:{w}" for w in v.get_feature_names_out()]
+    Xtr, Xte = np.hstack(parts_tr), np.hstack(parts_te)
+    meta = dict(name=Path(inp).stem, history=[f"from csv target={tgt}" + (f" text={','.join(text)}" if text else "")], image=False,
+                task="classification" if cls else "regression", features=names)
+    if cls:
+        uniq = sorted(set(tr[tgt].astype(str)) | set(te[tgt].astype(str)))
+        idx = {u: i for i, u in enumerate(uniq)}
+        ytr = np.array([idx[str(v)] for v in tr[tgt]], "int64"); yte = np.array([idx[str(v)] for v in te[tgt]], "int64"); meta["classes"] = uniq
+    else:
+        ytr, yte = tr[tgt].to_numpy(np.float32), te[tgt].to_numpy(np.float32); meta["classes"] = None
+    log(f"{meta['task']}: {Xtr.shape[1]} features" + (f" (TF-IDF from {', '.join(text)})" if text else "") + f", {len(Xtr)} train / {len(Xte)} test")
     return save_ds(out_path(inp, opts, ".npz"), Xtr, ytr, Xte, yte, meta)
 
 
@@ -273,6 +303,7 @@ def train(inp, opts):
                ("forest", False): lambda: ensemble.RandomForestRegressor(200, n_jobs=-1, random_state=seed)}[(algo, cls)]()
         model["est"] = est.fit(X, y)
     model["train_seconds"] = round(time.time() - t0, 2)
+    model["n_train"] = int(len(X))
     log(f"trained in {model['train_seconds']}s")
     o = out_path(inp, opts, f".{algo}.model")
     import pickle
@@ -321,14 +352,44 @@ def eval_data(model, opts):
     return p, d
 
 
+def evaluate_answers(inp, opts):
+    """A CSV of answers (decide's, or anyone's) scored against a truth column, as a model's metrics."""
+    import pandas as pd
+    from sklearn import metrics as M
+    df = pd.read_csv(inp)
+    t, p = opts.get("-t"), opts.get("-p") or "answer"
+    for c in (t, p):
+        if not c or c not in df.columns:
+            die(f"scoring a CSV needs -t truth and -p answer columns; columns: {', '.join(df.columns)}")
+    y, yp = df[t].astype(str), df[p].fillna("").astype(str)
+    cl = sorted(set(y) | set(yp) - {""})
+    r = {"fk": "metrics", "model": str(Path(inp).resolve()), "dataset": str(Path(inp).resolve()), "dataset_name": Path(inp).stem,
+         "history": [f"answers {p} vs {t}"], "algo": opts.get("-n") or p, "task": "classification", "n_test": int(len(y)),
+         "n_train": None, "train_seconds": None,
+         "accuracy": round(float(M.accuracy_score(y, yp)), 4), "macro_f1": round(float(M.f1_score(y, yp, average="macro", labels=sorted(set(y)))), 4),
+         "classes": cl, "confusion": M.confusion_matrix(y, yp, labels=cl).tolist()}
+    try:
+        side = json.loads(Path(inp).with_suffix(".json").read_text())
+        u = side.get("usage", {})
+        r["seconds"] = side.get("seconds")
+        r["usd"] = round(u.get("cost_usd") or u.get("input_tokens", 0) * 0.042e-6, 4) if u else None
+    except (OSError, ValueError):
+        pass
+    log(f"{r['algo']} on {r['dataset_name']}: accuracy {r['accuracy']:.4f}, macro-F1 {r['macro_f1']:.4f}")
+    o = out_path(inp, opts, ".metrics.json")
+    return atomic(o, lambda f: Path(f).write_text(json.dumps(r, indent=2)))
+
+
 def evaluate(inp, opts):
     import numpy as np
     from sklearn import metrics as M
+    if inp.endswith((".csv", ".tsv")):
+        return evaluate_answers(inp, opts)
     model = load_model(inp); dp, d = eval_data(model, opts)
     yp, _ = predict_arrays(model, d["X_test"]); y = d["y_test"]
     r = {"fk": "metrics", "model": str(Path(inp).resolve()), "dataset": str(Path(dp).resolve()),
          "dataset_name": d["meta"].get("name"), "history": d["meta"].get("history", []), "algo": model["algo"],
-         "task": model["task"], "n_test": int(len(y)), "train_seconds": model.get("train_seconds")}
+         "task": model["task"], "n_test": int(len(y)), "n_train": model.get("n_train"), "train_seconds": model.get("train_seconds")}
     if model["task"] == "classification":
         r.update(accuracy=round(float(M.accuracy_score(y, yp)), 4),
                  macro_f1=round(float(M.f1_score(y, yp, average="macro")), 4),
@@ -370,7 +431,7 @@ def leaderboard(inp, opts):
             continue
         rows.append({"dataset": r.get("dataset_name"), "prep": " → ".join(h.split(" (")[0] for h in r.get("history", [])) or "-",
                      "algo": r["algo"], "accuracy": r.get("accuracy"), "macro_f1": r.get("macro_f1"),
-                     "rmse": r.get("rmse"), "r2": r.get("r2"), "n_test": r["n_test"],
+                     "rmse": r.get("rmse"), "r2": r.get("r2"), "n_train": r.get("n_train"), "n_test": r["n_test"],
                      "train_s": r.get("train_seconds"), "file": str(p.relative_to(inp))})
     if not rows:
         die(f"no *.metrics.json under {inp} (run fk evaluate first)")
@@ -379,6 +440,189 @@ def leaderboard(inp, opts):
     log(df.drop(columns="file").to_string(index=False))
     o = Path(opts["-o"]).expanduser() if opts.get("-o") else Path(inp) / "leaderboard.csv"
     return atomic(o, lambda t: df.to_csv(t, index=False))
+
+
+# ---- tables: a first look, and a picture ----------------------------------------------------
+def profile(inp, opts):
+    """Each column of a CSV: its kind, gaps, distinct values, common values, and numbers or text lengths."""
+    import pandas as pd
+    need_file(inp, "csv")
+    df = pd.read_csv(inp)
+    cols, lines = {}, []
+    for c in df.columns:
+        s = df[c]; n_u = int(s.nunique())
+        info = {"missing": int(s.isna().sum()), "distinct": n_u}
+        if pd.api.types.is_numeric_dtype(s):
+            q = s.describe()
+            info.update(kind="number", min=float(q["min"]), median=float(s.median()), mean=round(float(q["mean"]), 4), max=float(q["max"]))
+            desc = f"number {info['min']:g} to {info['max']:g}, median {info['median']:g}"
+        else:
+            L = s.dropna().astype(str).str.len()
+            text = n_u > 0.5 * len(s) or (L.median() if len(L) else 0) > 40
+            info["kind"] = "text" if text else "category"
+            top = s.value_counts().head(5)
+            info["top"] = {str(k): int(v) for k, v in top.items()}
+            if text:
+                info["length"] = {"median": float(L.median()), "max": int(L.max())}
+                desc = f"text, {int(L.min())}–{int(L.max())} chars (median {int(L.median())})"
+            else:
+                if n_u <= 200:
+                    info["values"] = {str(k): int(v) for k, v in s.value_counts().sort_index().items()}
+                desc = f"{n_u} values, most common " + ", ".join(f"{k} {100 * v / len(s):.0f}%" for k, v in list(info["top"].items())[:3])
+        if info["missing"]:
+            desc += f", {info['missing']} missing"
+        cols[str(c)] = info; lines.append(f"  {c}: {desc}")
+    dup = int(df.duplicated().sum())
+    r = {"fk": "profile", "file": str(Path(inp).resolve()), "rows": len(df), "duplicates": dup, "columns": cols}
+    log(f"{len(df):,} rows, {len(df.columns)} columns" + (f", {dup} duplicate rows" if dup else ""))
+    log("\n".join(lines))
+    o = out_path(inp, opts, ".profile.json")
+    return atomic(o, lambda t: Path(t).write_text(json.dumps(r, indent=2)))
+
+
+def rows(inp, opts):
+    """The rows of a CSV that meet a condition, sorted, with chosen columns: a queue to work through."""
+    import pandas as pd
+    need_file(inp, "csv")
+    df = pd.read_csv(inp)
+    if opts.get("-w"):
+        try:
+            df = df.query(opts["-w"], engine="python")
+        except Exception as e:
+            die(f"-w {opts['-w']!r}: {e}")
+    if opts.get("-s"):
+        c = opts["-s"].lstrip("+")
+        if c not in df.columns:
+            die(f"no column {c}; columns: {', '.join(df.columns)}")
+        df = df.sort_values(c, ascending=opts["-s"].startswith("+"))
+    if opts.get("-c"):
+        keep = [c.strip() for c in opts["-c"].split(",")]
+        if bad := [c for c in keep if c not in df.columns]:
+            die(f"no column {', '.join(bad)}; columns: {', '.join(df.columns)}")
+        df = df[keep]
+    if n := num(opts, "-n", int):
+        df = df.head(n)
+    log(f"{len(df):,} rows")
+    log(df.head(5).to_string(index=False, max_colwidth=50))
+    o = out_path(inp, opts, ".rows.csv")
+    return atomic(o, lambda t: df.to_csv(t, index=False))
+
+
+def join(inp, opts):
+    """Two CSVs side by side: matched on a key column, or row by row when there is none."""
+    import pandas as pd
+    need_file(inp, "csv"); need_file(opts.get("-w") or "", "csv")
+    a, b = pd.read_csv(inp), pd.read_csv(opts["-w"])
+    take = [c.strip() for c in (opts.get("-c") or "").split(",") if c.strip()] or list(b.columns)
+    key = opts.get("-k")
+    if bad := [c for c in take + ([key] if key else []) if c not in b.columns]:
+        die(f"{opts['-w']} has no column {', '.join(bad)}; columns: {', '.join(b.columns)}")
+    if key:
+        if key not in a.columns:
+            die(f"{inp} has no column {key}")
+        out = a.merge(b[[key] + [c for c in take if c != key]], on=key, how="left", suffixes=("", "_2"))
+    else:
+        if len(a) != len(b):
+            die(f"row by row needs the same number of rows ({len(a)} and {len(b)}); give a key with -k")
+        extra = b[take].copy(); extra.columns = [c if c not in a.columns else f"{c}_2" for c in take]
+        out = pd.concat([a.reset_index(drop=True), extra.reset_index(drop=True)], axis=1)
+    log(f"{len(out):,} rows, {len(out.columns)} columns: {', '.join(map(str, out.columns))}")
+    o = out_path(inp, opts, ".join.csv")
+    return atomic(o, lambda t: out.to_csv(t, index=False))
+
+
+SERIES = ["#2a6fdb", "#e0731a", "#1f9d6b", "#8b55d6"]       # fixed order; a fifth series folds into small multiples
+
+
+def _style(ax, title):
+    ax.spines[["top", "right"]].set_visible(False)
+    for s in ("left", "bottom"):
+        ax.spines[s].set_color("#bbbbbb")
+    ax.tick_params(colors="#555555", labelsize=9)
+    ax.grid(axis="y", color="#eeeeee", linewidth=0.8); ax.set_axisbelow(True)
+    if title:
+        ax.figure.suptitle(title, x=0.015, ha="left", fontsize=11, color="#222222")
+
+
+def chart(inp, opts):
+    """A CSV as a bar or line chart (grouped and aggregated if asked), or a model's metrics as its top confusions."""
+    import matplotlib; matplotlib.use("Agg")
+    import matplotlib.pyplot as plt, numpy as np, pandas as pd
+    need_file(inp, "file")
+    title, kind = opts.get("-t") or "", opts.get("-k") or "auto"
+    o = out_path(inp, opts, ".png")
+    if inp.endswith(".json"):
+        r = json.loads(Path(inp).read_text())
+        if "confusion" not in r:
+            die("a JSON chart needs a metrics file with a confusion matrix (fk evaluate)")
+        C, cl = np.array(r["confusion"]), r["classes"]
+        np.fill_diagonal(C, 0)
+        idx = np.dstack(np.unravel_index(np.argsort(-C, axis=None), C.shape))[0][: int(num(opts, "-n", int) or 10)]
+        pairs = [(f"{cl[i]}  →  {cl[j]}", int(C[i, j])) for i, j in idx if C[i, j] > 0][::-1]
+        fig, ax = plt.subplots(figsize=(7, 0.32 * len(pairs) + 1.0), dpi=150)
+        ax.barh([p[0] for p in pairs], [p[1] for p in pairs], color=SERIES[0], height=0.6)
+        _style(ax, title or f"Most common mistakes · {r['algo']} · true → predicted"); ax.grid(axis="x", color="#eeeeee"); ax.grid(axis="y", visible=False)
+        ax.xaxis.get_major_locator().set_params(integer=True)
+        ax.tick_params(axis="y", labelsize=8)
+    else:
+        df = pd.read_csv(inp)
+        x, ys, g, agg = opts.get("-x"), [c for c in (opts.get("-y") or "").split(",") if c], opts.get("-g"), opts.get("-a") or ""
+        for c in [x, g, *ys]:
+            if c and c not in df.columns:
+                die(f"no column {c}; columns: {', '.join(df.columns)}")
+        x = x or df.columns[0]
+        if not ys:
+            ys = [c for c in df.columns if c not in (x, g) and pd.api.types.is_numeric_dtype(df[c])][:1]
+        numeric_x = pd.api.types.is_numeric_dtype(df[x])
+        if agg or (not numeric_x and df[x].duplicated().any()):          # group: one bar per value of x
+            keys = [x] + ([g] if g else [])
+            if not ys or agg == "count":
+                t = df.groupby(keys).size().rename("count").reset_index(); ys = ["count"]
+            else:
+                t = df.groupby(keys)[ys].agg(agg or "mean").reset_index()
+            df = t
+        elif len(ys) > 1 and not g:
+            df = df[[x, *ys]]
+        if kind == "auto":
+            kind = "line" if numeric_x and df[x].nunique() > 2 else "bar"
+        fig, ax = plt.subplots(figsize=(7, 3.8), dpi=150)
+        if kind == "line":
+            ref = df[df[x].isna()] if g else df.iloc[0:0]
+            for k, (name, part) in enumerate(df.dropna(subset=[x]).groupby(g) if g else [(ys[0], df)]):
+                part = part.sort_values(x)
+                ax.plot(part[x], part[ys[0]], marker="o", markersize=4, linewidth=2, color=SERIES[k % 4], label=str(name))
+            for _, rr in ref.iterrows():                                  # a series with no x: a reference line
+                ax.axhline(rr[ys[0]], color="#777777", linestyle="--", linewidth=1.2)
+                ax.annotate(f"{rr[g]} (no training)", (0.01, rr[ys[0]]), xycoords=("axes fraction", "data"), xytext=(0, 4),
+                            textcoords="offset points", fontsize=8, color="#555555")
+            if df[x].dropna().min() > 0 and df[x].max() / max(df[x].dropna().min(), 1e-9) >= 10:
+                from matplotlib.ticker import FuncFormatter
+                ax.set_xscale("log"); vals = sorted(df[x].dropna().unique())
+                ax.set_xticks(vals); ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}")); ax.minorticks_off()
+            ax.set_xlabel(x, color="#555555", fontsize=9); ax.set_ylabel(ys[0], color="#555555", fontsize=9)
+            if g and df[g].nunique() > 1:
+                ax.legend(frameon=False, fontsize=8, loc="lower right")
+        else:
+            if g or len(ys) > 1:
+                t = (df.pivot_table(index=x, columns=g, values=ys[0], aggfunc="sum").fillna(0) if g else df.set_index(x)[ys[:4]])
+                t = t.loc[t.sum(axis=1).sort_values(ascending=False).index[:15]]
+                w = 0.8 / len(t.columns)
+                for k, c in enumerate(t.columns[:4]):
+                    ax.bar(np.arange(len(t)) + k * w - 0.4 + w / 2, t[c], width=w * 0.92, color=SERIES[k], label=str(c))
+                ax.set_xticks(range(len(t)), [str(v) for v in t.index], rotation=30, ha="right")
+                ax.legend(frameon=False, fontsize=8)
+            else:
+                t = df.sort_values(ys[0], ascending=False).head(15) if not numeric_x else df.sort_values(x)
+                ax.bar([str(v) for v in t[x]], t[ys[0]], color=SERIES[0], width=0.65)
+                ax.tick_params(axis="x", rotation=30)
+                for lab in ax.get_xticklabels():
+                    lab.set_ha("right")
+            ax.set_ylabel(" / ".join(ys[:4]) if not agg or agg == "count" else f"{agg} of {', '.join(ys[:4])}", color="#555555", fontsize=9)
+        _style(ax, title)
+    fig.tight_layout()
+    atomic(o, lambda t: fig.savefig(t, format="png"))
+    plt.close(fig)
+    return o
 
 
 # ---- orderings ----------------------------------------------------------------------------

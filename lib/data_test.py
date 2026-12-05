@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["numpy>=2", "pandas>=2", "scikit-learn>=1.5", "torch>=2.5"]
+# dependencies = ["numpy>=2", "pandas>=2", "scikit-learn>=1.5", "torch>=2.5", "matplotlib>=3.9"]
 # ///
 """Invariants of the data functions (run by fk verify): splits never overlap, scaling and PCA learn
 from the training split only, a seed fixes the result, samples have the sizes asked for;
@@ -96,6 +96,44 @@ def test_score():
     assert score([4 - t for t in truth])["kendall_tau"] == -1.0
     shifted = score({"submission": [(t + 1) % 5 for t in truth]})   # right order, wrong start
     assert shifted["exact"] == 0 and shifted["adjacent"] == 0.75, shifted
+
+
+def test_text_features_learn_from_train_only():
+    tr, te = TMP / "tx.csv", TMP / "tx_test.csv"
+    words = ["card lost today", "card stolen now", "transfer late again", "transfer failed again"] * 10
+    tr.write_text("text,label\n" + "".join(f"{w} n{i},{w.split()[0]}\n" for i, w in enumerate(words)))
+    te.write_text("text,label\nzebra card lost,card\ntransfer zebra late,transfer\n")
+    d = data.load_ds(fk("csv-to-ds", "-t", "label", "-T", te, tr))
+    assert not any("zebra" in f for f in d["meta"]["features"]), "a test-only word became a feature"
+    assert len(d["y_test"]) == 2 and d["meta"]["classes"] == ["card", "transfer"]
+
+
+def test_tables_profile_rows_join():
+    t = TMP / "q.csv"
+    t.write_text("id,topic,p\n" + "".join(f"{i},{'ab'[i % 2]},{i / 10}\n" for i in range(10)))
+    prof = json.loads(fk("profile", t).read_text())
+    assert prof["rows"] == 10 and prof["columns"]["topic"]["values"] == {"a": 5, "b": 5}, prof
+    got = pd.read_csv(fk("rows", "-w", "p > 0.5", "-s", "p", "-c", "id,p", t))
+    assert got["id"].tolist() == [9, 8, 7, 6] and list(got.columns) == ["id", "p"]
+    other = TMP / "o.csv"; other.write_text("id,score\n" + "".join(f"{9 - i},{i}\n" for i in range(10)))
+    by_key = pd.read_csv(fk("join", "-w", other, "-k", "id", "-o", TMP / "j1.csv", t))
+    assert (by_key["score"] == 9 - by_key["id"]).all(), "matched on the key"
+    by_row = pd.read_csv(fk("join", "-w", other, "-c", "score", "-o", TMP / "j2.csv", t))
+    assert by_row["score"].tolist() == list(range(10)), "row by row"
+
+
+def test_evaluate_scores_a_csv_of_answers():
+    a = TMP / "ans.csv"
+    a.write_text("truth,answer\nx,x\nx,y\ny,y\ny,y\n")
+    m = json.loads(fk("evaluate", "-t", "truth", "-n", "guess", a).read_text())
+    assert m["accuracy"] == 0.75 and m["algo"] == "guess" and m["n_train"] is None, m
+
+
+def test_chart_draws_a_png():
+    t = TMP / "c.csv"
+    t.write_text("algo,n_train,accuracy\nlinear,10,0.5\nlinear,100,0.7\nforest,10,0.6\nforest,100,0.8\nref,,0.75\n")
+    png = fk("chart", "-x", "n_train", "-y", "accuracy", "-g", "algo", t)
+    assert png.read_bytes()[:4] == b"\x89PNG"
 
 
 if __name__ == "__main__":

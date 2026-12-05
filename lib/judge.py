@@ -46,7 +46,8 @@ def typesafe_key():
 
 
 # ---- pieces ------------------------------------------------------------------------------
-def pieces(inp):
+def pieces(inp, cols=""):
+    """(id, text, state) per piece. cols: for a CSV, the columns the model reads (default: all but id)."""
     p = Path(inp).expanduser()
     if p.is_dir():
         files = sorted(f for f in p.iterdir() if f.is_file() and not f.name.startswith("."))
@@ -62,12 +63,29 @@ def pieces(inp):
     if p.suffix.lower() in (".csv", ".tsv"):
         rows = list(csv.DictReader(io.StringIO(p.read_text()), dialect=csv.excel_tab if p.suffix.lower() == ".tsv" else csv.excel))
         key = next((k for k in (rows[0].keys() if rows else []) if k.lower() == "id"), None)
+        read = [c.strip() for c in cols.split(",") if c.strip()]
+        if rows and (bad := [c for c in read if c not in rows[0]]):
+            die(f"no column {', '.join(bad)}; columns: {', '.join(rows[0])}")
         out = []
         for i, r in enumerate(rows):
-            st = {k: v for k, v in r.items() if k != key}
+            st = {k: v for k, v in r.items() if k != key and (not read or k in read)}
             out.append((r[key] if key else str(i), " | ".join(f"{k}: {v}" for k, v in st.items()), st))
         return out
     return [(str(i), line, {"text": line}) for i, line in enumerate(p.read_text().splitlines()) if line.strip()]
+
+
+def with_input(inp, header, rows):
+    """A CSV input's columns carried beside the answers, so one file holds both."""
+    p = Path(inp).expanduser()
+    if p.suffix.lower() not in (".csv", ".tsv") or not p.is_file():
+        return header, rows
+    src = list(csv.DictReader(io.StringIO(p.read_text()), dialect=csv.excel_tab if p.suffix.lower() == ".tsv" else csv.excel))
+    if not src:
+        return header, rows
+    key = next((k for k in src[0] if k.lower() == "id"), None)
+    keep = [k for k in src[0] if k != key and k not in header]
+    by = {(r[key] if key else str(i)): r for i, r in enumerate(src)}
+    return [header[0], *keep, *header[1:]], [[r[0], *(by.get(str(r[0]), {}).get(k, "") for k in keep), *r[1:]] for r in rows]
 
 
 def write_csv(path: Path, header, rows):
@@ -207,7 +225,7 @@ def decide_many(inp, opts):
         die(f"-f needs a JSON file of questions: {e}")
     if not isinstance(questions, dict) or not questions:
         die('-f: expected {"name": {"type": "noul", "instructions": "..."}, ...}')
-    items = pieces(inp)
+    items = pieces(inp, opts.get("-s", ""))
     if not items:
         die(f"no pieces in {inp}")
     if not typesafe_key():
@@ -226,7 +244,7 @@ def decide_many(inp, opts):
             row += [round(a["noul"], 4)] if a["type"] == "noul" else [a.get("choice"), round(a.get("probabilities", {}).get(a.get("choice"), 0), 4)]
         rows.append(row)
     out = out_path(inp, opts, ".decide.csv")
-    write_csv(out, header, rows)
+    write_csv(out, *with_input(inp, header, rows))
     for name, q in questions.items():                       # the view: how many clear yeses per yes/no question
         if q.get("type") == "noul":
             vals = [a[name]["noul"] for a in got]
@@ -243,7 +261,7 @@ def decide(inp, opts):
     options = [o.strip() for o in opts["-c"].split(",") if o.strip()]
     if not q or len(options) == 1:
         die('needs a question, and either no choices (yes/no) or two or more: decide -q "Is this spam?" input')
-    items = pieces(inp)
+    items = pieces(inp, opts.get("-s", ""))
     if not items:
         die(f"no pieces in {inp}")
     backend = opts["-m"]
@@ -266,7 +284,7 @@ def decide(inp, opts):
         rows = claude_decide(items, q, options or ["yes", "no"], usage, int(num(opts, "-b") or 40))
         header = ["id", "answer", "probability"]
     out = out_path(inp, opts, ".decide.csv")
-    write_csv(out, header, rows)
+    write_csv(out, *with_input(inp, header, rows))
     kinds = options or ["yes", "no", "unsettled"]
     counts = {o: sum(r[1] == o for r in rows) for o in kinds}
     blank = sum(not r[1] for r in rows)
@@ -282,7 +300,7 @@ def ask(inp, opts):
     q = opts["-q"]
     if not q:
         die('needs a question: ask -q "What does the customer want?" input')
-    items = pieces(inp)
+    items = pieces(inp, opts.get("-s", ""))
     if not items:
         die(f"no pieces in {inp}")
     size = int(num(opts, "-b") or 20)

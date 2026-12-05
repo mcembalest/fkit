@@ -58,11 +58,13 @@ def content_hash(p: Path, memo):
 JEV_USD_PER_TOKEN = 0.042e-6
 
 
-def cost(outs):
-    """Model spend a call left in an output's .json sidecar (decide, ask), in dollars."""
+def cost(outs, since=0.0):
+    """Model spend a call left in an output's .json sidecar (decide, ask), in dollars; only a sidecar written during the call."""
     usd = 0.0
     for o in outs:
         try:
+            if o.with_suffix(".json").stat().st_mtime < since - 1:
+                continue
             u = json.loads(o.with_suffix(".json").read_text()).get("usage", {})
         except (OSError, ValueError, AttributeError):
             continue
@@ -80,7 +82,7 @@ def record(fn_file, status, start, inp, input_type, returns, outputs_file, *opts
     agent = os.environ.get("AI_AGENT", "").split("_")[0] or ("claude-code" if os.environ.get("CLAUDECODE") else "")
     rec = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "fn": fn.stem, "fn_hash": file_hash(fn, memo)[:16],
            "status": int(status), "seconds": round(time.time() - float(start), 1), "cwd": os.getcwd(),
-           "caller": agent or "you", "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")[:8], "usd": cost(outs),
+           "caller": agent or "you", "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")[:8], "usd": cost(outs, float(start)),
            "opts": list(opts), "input_type": input_type, "returns": returns,
            "input": str(src) if is_path else inp, "input_is_path": is_path,
            # a folder input is matched by the calls that wrote into it, not hashed whole (it may be all of FK_DATA)
@@ -282,7 +284,10 @@ def media(p: Path, thumb, small=False):
     poster = f' poster="{t.as_uri()}"' if t else ""
     if small:
         return f'<a class="m vid" href="{u}">' + (f'<img src="{t.as_uri()}" loading="lazy">' if t else f"<span>{e(p.name)}</span>") + "</a>"
-    return f'<video src="{u}"{poster} controls preload="none"></video>'
+    if t:                                       # a still with a play button; the video loads on click
+        return (f'<a class="m play" href="{u}" onclick="this.outerHTML=\'<video src={u} controls autoplay></video>\';return false">'
+                f'<img src="{t.as_uri()}" loading="lazy"><span>▶</span></a>')
+    return f'<video src="{u}" controls preload="metadata"></video>'
 
 
 def view(p: Path, thumb, src=None):
@@ -423,6 +428,7 @@ article:target{{outline:2px solid var(--acc)}}
 .detail{{margin:3px 0 0;font-size:13px;color:var(--dim);overflow-wrap:anywhere}} .detail a,.from{{color:var(--acc);text-decoration:none}}
 code{{font:12px ui-monospace,Menlo,monospace;color:var(--ink)}} .bad{{color:#e5484d;font-weight:600}}
 .m img,video{{display:block;max-width:100%;max-height:340px;border-radius:10px;margin-top:10px;background:#000}}
+.play{{position:relative;display:block}} .play span{{position:absolute;left:50%;top:50%;transform:translate(-50%,-40%);width:54px;height:54px;border-radius:50%;background:#000a;color:#fff;display:grid;place-items:center;font-size:20px;padding-left:4px}}
 .grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:10px;border-radius:10px;overflow:hidden}}
 .grid .m img{{margin:0;border-radius:0;width:100%;aspect-ratio:16/10;object-fit:cover;max-height:none}}
 .grid .vid{{position:relative}} .grid .vid::after{{content:"▶";position:absolute;right:6px;bottom:4px;color:#fff;font-size:11px;text-shadow:0 0 3px #000}}
