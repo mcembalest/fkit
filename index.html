@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FKit</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #09090b; --muted: #71717a; --muted-bg: #f4f4f5;
+    --border: #e4e4e7; --primary: #18181b; --primary-fg: #fafafa;
+    --ring: #a1a1aa; --log-bg: #fafafa; --danger: #dc2626; --ok: #16a34a;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #09090b; --fg: #fafafa; --muted: #a1a1aa; --muted-bg: #1c1c20;
+      --border: #27272a; --primary: #fafafa; --primary-fg: #18181b;
+      --ring: #52525b; --log-bg: #0f0f12; --danger: #f87171; --ok: #4ade80;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    display: grid; grid-template-columns: 180px 1fr; height: 100vh;
+  }
+  aside { border-right: 1px solid var(--border); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .brand { font-weight: 600; font-size: 14px; padding: 0 8px 10px; letter-spacing: -0.01em; }
+  .tool-btn {
+    text-align: left; background: none; border: 0; color: var(--fg); font: inherit;
+    padding: 5px 8px; border-radius: 6px; cursor: pointer;
+  }
+  .tool-btn:hover { background: var(--muted-bg); }
+  .tool-btn.active { background: var(--muted-bg); font-weight: 500; }
+  aside .spacer { flex: 1; }
+  aside .btn { margin-top: 4px; }
+  main { padding: 22px 26px; overflow: auto; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+  .desc { margin: 2px 0 0; color: var(--muted); max-width: 70ch; }
+  .card {
+    border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+    display: grid; gap: 12px; max-width: 720px;
+  }
+  .row { display: flex; gap: 6px; }
+  .opts { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 18px; }
+  .opts:empty { display: none; }
+  .field { display: grid; gap: 4px; }
+  .field.grow { flex: 1 1 200px; }
+  .lbl { font-size: 12px; color: var(--muted); }
+  input[type=text] {
+    width: 100%; min-width: 0; height: 30px; padding: 0 10px; font: inherit; color: var(--fg);
+    background: transparent; border: 1px solid var(--border); border-radius: 6px; outline: none;
+  }
+  input[type=text].num { width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=text]:focus { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 25%, transparent); }
+  .unit-row { align-items: center; }
+  .unit { color: var(--muted); }
+  input::placeholder { color: var(--muted); opacity: .7; }
+  .seg { display: inline-flex; height: 30px; padding: 2px; border-radius: 7px; background: var(--muted-bg); }
+  .seg button {
+    border: 0; background: none; color: var(--muted); font: inherit; font-weight: 500;
+    padding: 0 10px; border-radius: 5px; cursor: pointer;
+  }
+  .seg button.on { background: var(--bg); color: var(--fg); box-shadow: 0 1px 2px #0000001f, 0 0 0 1px var(--border); }
+  .check { display: flex; align-items: center; gap: 8px; height: 30px; cursor: pointer; }
+  .check input { appearance: none; width: 30px; height: 18px; border-radius: 999px; background: var(--border);
+    position: relative; cursor: pointer; transition: background .15s; margin: 0; flex: none; }
+  .check input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+    border-radius: 50%; background: var(--bg); transition: transform .15s; box-shadow: 0 1px 2px #0003; }
+  .check input:checked { background: var(--primary); }
+  .check input:checked::after { transform: translateX(12px); }
+  .btn {
+    height: 30px; padding: 0 12px; border-radius: 6px; font: inherit; font-weight: 500; cursor: pointer;
+    border: 1px solid var(--border); background: var(--bg); color: var(--fg); white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--muted-bg); }
+  .btn.primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); padding: 0 16px; }
+  .btn.primary:hover:not(:disabled) { opacity: .9; background: var(--primary); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .status { margin-left: auto; font-size: 12px; color: var(--muted); }
+  .status.ok { color: var(--ok); } .status.err { color: var(--danger); }
+  pre#log {
+    margin: 0; flex: 1; min-height: 160px; overflow: auto; padding: 12px 14px; border-radius: 10px;
+    background: var(--log-bg); border: 1px solid var(--border);
+    font: 12px/1.6 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; word-break: break-all;
+  }
+  .empty { color: var(--muted); }
+  @media (max-width: 640px) { body { grid-template-columns: 1fr; height: auto; } aside { border-right: 0; border-bottom: 1px solid var(--border); } }
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand">FKit</div>
+  <div id="tools"></div>
+  <div class="spacer"></div>
+  <button class="btn" id="reload">Reload tools</button>
+  <button class="btn" id="openTools">Open tools folder</button>
+</aside>
+<main>
+  <div>
+    <h1 id="title">—</h1>
+    <p class="desc" id="desc"></p>
+  </div>
+  <div class="card">
+    <div class="row">
+      <input type="text" id="input" placeholder="Input video — paste a path or choose…" spellcheck="false">
+      <button class="btn" id="pick">Choose…</button>
+    </div>
+    <div class="opts" id="opts"></div>
+    <div class="actions">
+      <button class="btn primary" id="run">Run</button>
+      <button class="btn" id="stop" disabled>Stop</button>
+      <button class="btn" id="reveal" disabled>Open output</button>
+      <span class="status" id="status"></span>
+    </div>
+  </div>
+  <pre id="log"><span class="empty">Output appears here.</span></pre>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+const post = (path, body) => fetch(path, {
+  method: "POST", headers: { "Content-Type": "application/json", "X-FKit": "1" },
+  body: JSON.stringify(body ?? {}),
+});
+const store = {
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+};
+const isNum = (s) => /^-?\d*\.?\d+$/.test(s);
+
+let tools = [], current = null, controller = null, outputPath = null, logText = "";
+
+async function loadTools() {
+  tools = await (await fetch("/api/tools")).json();
+  const nav = $("tools");
+  nav.innerHTML = "";
+  for (const t of tools) {
+    const b = el("button", "tool-btn", t.name);
+    b.onclick = () => select(t.name);
+    nav.appendChild(b);
+  }
+  const last = store.get("fk.tool");
+  select(tools.some((t) => t.name === last) ? last : tools[0]?.name);
+}
+
+// Build the smallest control that fits each option:
+//   fixed choices -> segmented toggle, numeric default -> narrow box,
+//   anything else -> text field that takes the spare width, flag -> switch.
+function select(name) {
+  current = tools.find((t) => t.name === name);
+  if (!current) return;
+  store.set("fk.tool", name);
+  document.querySelectorAll(".tool-btn").forEach((b) => b.classList.toggle("active", b.textContent === name));
+  $("title").textContent = current.name;
+  const textInput = current.input === "text";
+  $("input").placeholder = textInput ? "Input — type a value (see the description)"
+    : `Input ${current.input || "video"} — paste a path or choose…`;
+  $("pick").style.display = textInput ? "none" : "";
+  $("desc").textContent = current.desc;
+  const saved = JSON.parse(store.get("fk.opts." + name) || "{}");
+  const box = $("opts");
+  box.innerHTML = "";
+
+  for (const o of current.opts) {
+    const val = saved[o.flag] ?? o.default;
+    const f = el("div", "field");
+    // "Every (sec)" -> label "Every", unit "sec" shown after a number box.
+    const um = !o.choices && !o.pick && isNum(o.default) && o.label.match(/^(.*?)\s*\(([^)]+)\)$/);
+    f.appendChild(el("span", "lbl", um ? um[1] : o.label));
+    if (o.choices) {
+      const seg = el("div", "seg");
+      seg.dataset.flag = o.flag;
+      seg.dataset.value = o.choices.includes(val) ? val : o.choices[0];
+      for (const c of o.choices) {
+        const b = el("button", c === seg.dataset.value ? "on" : "", c);
+        b.type = "button";
+        b.onclick = () => {
+          seg.dataset.value = c;
+          seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+        };
+        seg.appendChild(b);
+      }
+      f.appendChild(seg);
+    } else {
+      const inp = el("input");
+      inp.type = "text"; inp.spellcheck = false; inp.value = val; inp.dataset.flag = o.flag;
+      if (isNum(o.default) && !o.pick) { inp.className = "num"; inp.inputMode = "decimal"; }
+      else { f.classList.add("grow"); inp.placeholder = o.default || "optional"; }
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
+      if (o.pick) {
+        // Path option: text field + native picker, opened next to the input video.
+        const row = el("div", "row");
+        const b = el("button", "btn", "Choose…");
+        b.type = "button";
+        b.onclick = async () => {
+          const near = inp.value.trim() || $("input").value.trim();
+          const { path } = await (await post("/api/pick", { kind: o.pick, near })).json();
+          if (path) inp.value = path;
+        };
+        row.append(inp, b);
+        f.appendChild(row);
+      } else if (um) {
+        const row = el("div", "row unit-row");
+        row.append(inp, el("span", "unit", um[2]));
+        f.appendChild(row);
+      } else f.appendChild(inp);
+    }
+    box.appendChild(f);
+  }
+  for (const fl of current.flags) {
+    const l = el("label", "check");
+    const cb = el("input");
+    cb.type = "checkbox"; cb.dataset.flag = fl.flag; cb.checked = !!saved[fl.flag];
+    l.append(cb, el("span", "", fl.label));
+    box.appendChild(l);
+  }
+}
+
+function collect() {
+  const opts = {}, flags = [], saved = {};
+  $("opts").querySelectorAll("[data-flag]").forEach((e) => {
+    const k = e.dataset.flag;
+    if (e.type === "checkbox") { if (e.checked) flags.push(k); saved[k] = e.checked; }
+    else { const v = e.classList.contains("seg") ? e.dataset.value : e.value; opts[k] = v; saved[k] = v; }
+  });
+  return { opts, flags, saved };
+}
+
+function renderLog() {
+  // Treat \r like a terminal: it overwrites the current line (ffmpeg progress).
+  const lines = logText.split("\n").map((l) => l.split("\r").filter(Boolean).pop() ?? "");
+  const pre = $("log");
+  const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+  pre.textContent = lines.join("\n");
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+function setRunning(on) { $("run").disabled = on; $("stop").disabled = !on; }
+function setStatus(text, cls = "") { const s = $("status"); s.textContent = text; s.className = "status " + cls; }
+
+async function run() {
+  if (!current || controller) return;
+  const { opts, flags, saved } = collect();
+  store.set("fk.opts." + current.name, JSON.stringify(saved));
+  const input = $("input").value.trim();
+  store.set("fk.input", input);
+
+  outputPath = null; $("reveal").disabled = true;
+  const shown = [...Object.entries(opts).filter(([, v]) => v.trim()).flat(), ...flags, input];
+  logText += (logText ? "\n" : "") + `$ fk ${current.name} ${shown.join(" ")}\n`;
+  renderLog();
+  setRunning(true); setStatus("Running…");
+  controller = new AbortController();
+  let code = null;
+  try {
+    const res = await post("/api/run", { tool: current.name, input, opts, flags });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    controller.signal.addEventListener("abort", () => reader.cancel());
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      // A carriage return redraws the line (progress bars, ffmpeg stats): keep only the latest.
+      logText = (logText + value).replace(/[^\n]*\r(?=[^\n])/g, "");
+      const m = logText.match(/^output: (.+)$/m);
+      if (m) { outputPath = m[1].trim(); $("reveal").disabled = false; }
+      const e = value.match(/\[exit (\d+)\]/); if (e) code = Number(e[1]);
+      renderLog();
+    }
+  } catch (err) {
+    if (!controller.signal.aborted) { logText += `error: ${err.message}\n`; renderLog(); }
+  }
+  if (controller.signal.aborted) { logText += "\n[stopped]\n"; renderLog(); setStatus("Stopped", "err"); }
+  else if (code === 0) setStatus("Done", "ok");
+  else setStatus(code === null ? "Failed" : `Exited with code ${code}`, "err");
+  controller = null; setRunning(false);
+}
+
+$("run").onclick = run;
+$("stop").onclick = () => controller?.abort();
+$("reload").onclick = loadTools;
+$("openTools").onclick = () => post("/api/open-tools");
+$("reveal").onclick = () => outputPath && post("/api/reveal", { path: outputPath });
+$("pick").onclick = async () => {
+  const { path } = await (await post("/api/pick", { kind: (current?.input || "video").split("/")[0], near: $("input").value })).json();
+  if (path) { $("input").value = path; store.set("fk.input", path); }
+};
+$("input").value = store.get("fk.input") || "";
+$("input").addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
+loadTools();
+</script>
+</body>
+</html>

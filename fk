@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# fk: run the tools in ./tools.
+#   fk                      list tools
+#   fk <tool> [args]        run a tool  (fk <tool> -h for its usage)
+#   fk <tool> [opts] -      take the input path from stdin (its last line)
+#                           options may come before or after the input
+#   fk sig [tool]           signatures: name  input -> returns
+#   fk check a b ...        check that a's return fits b's input, and so on
+#   fk new <name>           create a new tool from a template
+#   fk gui                  open the GUI
+#
+# Composition is ordinary Unix: when fk's stdout is not a terminal, a tool that
+# returns a path prints only that path on stdout (its log goes to stderr), so
+#   fk a in.mp4 | fk b -
+# passes a's result to b. Tools that return `text` write their data to stdout as is.
+set -euo pipefail
+src=$0
+while [ -L "$src" ]; do                       # follow symlinks so fk works from anywhere
+  dir=$(cd "$(dirname "$src")" && pwd); src=$(readlink "$src")
+  case $src in /*) ;; *) src="$dir/$src" ;; esac
+done
+FK_HOME=$(cd "$(dirname "$src")" && pwd)
+TOOLS="$FK_HOME/tools"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.bun/bin:$PATH"
+
+need_bun() { command -v bun >/dev/null || { echo "bun not found: brew install oven-sh/bun/bun" >&2; exit 1; }; }
+header() { grep -m1 "^# $1:" "$2" | sed "s/^# $1:[[:space:]]*//" || true; }
+contract() { echo "fk: contract broken: $*" >&2; exit 2; }
+usage_err() { echo "error: $* (fk $(basename "$tool" .sh) -h for usage)" >&2; exit 1; }
+
+# is_a PATH TYPE: does the path hold a value of that type? Checks the base type (the word
+# before any "/"), by kind of path and extension; refinements like json/metrics are checked
+# statically by `fk check`, not here. Unknown types only need the path to exist.
+is_a() {
+  local p=$1 t=${2%%/*} ext
+  ext=$(printf '%s' "${1##*.}" | tr '[:upper:]' '[:lower:]')
+  case $t in
+    text)    return 0 ;;
+    folder)  [ -d "$p" ] ;;
+    file)    [ -f "$p" ] ;;
+    video)   [ -f "$p" ] && case $ext in mp4|mov|m4v|mkv|webm|avi) ;; *) false ;; esac ;;
+    image)   [ -f "$p" ] && case $2:$ext in image/gif:gif) ;; image/gif:*) false ;;
+                                            *:png|*:jpg|*:jpeg|*:gif|*:heic|*:tif|*:tiff|*:webp|*:bmp) ;; *) false ;; esac ;;
+    json)    [ -f "$p" ] && [ "$ext" = json ] ;;
+    csv)     [ -f "$p" ] && case $ext in csv|tsv) ;; *) false ;; esac ;;
+    dataset) [ -f "$p" ] && [ "$ext" = npz ] ;;
+    model)   [ -f "$p" ] && [ "$ext" = model ] ;;
+    *)       [ -e "$p" ] ;;
+  esac
+}
+
+case "${1:-}" in
+  ""|list|-h|--help)
+    echo "tools:"
+    for f in "$TOOLS"/*.sh; do
+      printf "  %-18s %s\n" "$(basename "$f" .sh)" "$(header desc "$f")"
+    done
+    echo; echo "fk <tool> [args] | fk sig | fk check a b | fk verify | fk new <name> | fk gui" ;;
+  gui)
+    need_bun; exec bun "$FK_HOME/server.ts" ;;
+  sig|check)
+    need_bun; exec bun "$FK_HOME/lib/sig.ts" "$@" ;;
+  verify)   # headers, fk's behavior, the data tools' invariants, every script parses, shellcheck
+    need_bun; (cd "$FK_HOME" && bun test lib/)
+    if command -v uv >/dev/null; then "$FK_HOME/lib/data_test.py"
+    else echo "(uv not installed: the data tools' tests were skipped)"; fi
+    scripts=("$FK_HOME/fk" "$FK_HOME/template.sh" "$FK_HOME"/lib/*.sh "$TOOLS"/*.sh)
+    for f in "${scripts[@]}"; do bash -n "$f" || exit 1; done
+    if command -v shellcheck >/dev/null; then shellcheck -S warning -x -P SCRIPTDIR "${scripts[@]}"
+    else echo "(shellcheck not installed: brew install shellcheck adds a lint pass)"; fi
+    echo "verified" ;;
+  new)
+    name=${2:?usage: fk new <name>}
+    f="$TOOLS/$name.sh"
+    [ ! -e "$f" ] || { echo "already exists: $f" >&2; exit 1; }
+    sed "s/__NAME__/$name/g" "$FK_HOME/template.sh" > "$f"
+    chmod +x "$f"
+    echo "created $f" ;;
+  *)
+    tool="$TOOLS/$1.sh"
+    [ -f "$tool" ] || { echo "no such tool: $1 (run 'fk' to list)" >&2; exit 1; }
+    shift
+    # The header is the CLI: options (any order, before or after the input) and at most one
+    # input. The tool gets them as `options... input`, the order getopts needs.
+    takes=" $(sed -nE 's/^# (opt|dir|file):[[:space:]]*(-[^[:space:]|]+).*/\2/p' "$tool" | tr '\n' ' ')"
+    flags=" $(sed -nE 's/^# flag:[[:space:]]*(-[^[:space:]|]+).*/\1/p' "$tool" | tr '\n' ' ')"
+    opts=(); in=""; have=0
+    while [ $# -gt 0 ]; do
+      a=$1; shift
+      case $a in
+        -h|--help) exec "$BASH" "$tool" -h ;;
+        -?*) case $takes$flags in *" $a "*) ;; *) usage_err "unknown option $a" ;; esac
+             case $takes in
+               *" $a "*) [ $# -gt 0 ] || usage_err "$a needs a value"; opts+=("$a" "$1"); shift ;;
+               *) opts+=("$a") ;;
+             esac ;;
+        *) [ $have = 0 ] || usage_err "one input only (got '$in' and '$a')"; in=$a; have=1 ;;
+      esac
+    done
+    if [ "$in" = - ] && [ $have = 1 ]; then          # input from stdin: its last non-blank line
+      in=$(grep -v '^[[:space:]]*$' | tail -n 1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' || true)
+      # Piped in but empty: an earlier step failed and already said why, so fail quietly.
+      [ -n "$in" ] || { [ -t 0 ] && echo "error: '-' given but stdin had no path" >&2; exit 1; }
+    fi
+    set -- ${opts[@]+"${opts[@]}"}
+    if [ $have = 1 ]; then set -- "$@" "$in"; fi
+    input=$(header input "$tool"); returns=$(header returns "$tool")
+    # Precondition: the input is what the tool declares.
+    if [ $have = 1 ]; then is_a "$in" "$input" || contract "input $in is not a $input"; fi
+    if [ "${returns%%/*}" = text ]; then                     # data on stdout: nothing to check
+      exec "$BASH" "$tool" "$@"
+    fi
+    # Run it, keeping the returned path(s). On a terminal the log shows as is; piped, stdout
+    # carries only the returned path(s) and everything else goes to stderr.
+    rec=$(mktemp); trap 'rm -f "$rec"' EXIT
+    if [ -t 1 ] || [ "${FK_LOG:-}" = 1 ]; then tty=1; else tty=0; fi
+    set +e
+    "$BASH" "$tool" "$@" | while IFS= read -r l || [ -n "$l" ]; do
+      case $l in
+        "output: "*) p=${l#output: }; printf '%s\n' "$p" >> "$rec"
+                     if [ $tty = 1 ]; then printf '%s\n' "$l"; else printf '%s\n' "$p"; fi ;;
+        *) if [ $tty = 1 ]; then printf '%s\n' "$l"; else printf '%s\n' "$l" >&2; fi ;;
+      esac
+    done
+    status=${PIPESTATUS[0]}
+    set -e
+    [ "$status" -eq 0 ] || exit "$status"
+    # Postcondition: the tool returned something, and it is what the tool declares.
+    [ -s "$rec" ] || contract "$(basename "$tool" .sh) declares '# returns: $returns' but printed no output: line"
+    while IFS= read -r p; do is_a "$p" "$returns" || contract "$(basename "$tool" .sh) returned $p, which is not a $returns"; done < "$rec" ;;
+esac
