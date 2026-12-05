@@ -577,7 +577,13 @@ window.drop = paths => { const p = paths[0]; if (!p) return;
   if (view === "tool" && !running && $("#in")) { $("#in").value = home(p); return; }
   setSubject(p); };
 window.focusSearch = () => { if (view === "map") $("#q").focus(); };
-async function load() { tools = await (await fetch("/api/tools")).json(); G = build(); if (view === "map") { draw(); panel(); } }
+let version = null;
+async function load() {
+  const { v } = await (await fetch("/api/palette-version")).json().catch(() => ({}));
+  if (version && v && v !== version && !running) return location.reload();   // the page itself changed
+  version ??= v;
+  tools = await (await fetch("/api/tools")).json(); G = build(); if (view === "map") { draw(); panel(); }
+}
 window.reload = load;
 // links: #drop=<path>, #from=<type>&to=<type>, #hover=<type>, #tool=<name>&in=<path>&run=1
 load().then(() => { const h = new URLSearchParams(location.hash.slice(1));

@@ -4,6 +4,7 @@ import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { loadTools, TOOLS } from "./lib/tools.ts";
+const PALETTE = join(import.meta.dir, "apps", "fkit", "palette.html");
 
 const HOME = import.meta.dir;
 const PORT = Number(process.env.FK_PORT ?? 4747);
@@ -84,7 +85,9 @@ async function handle(req: Request): Promise<Response> {
   if (req.method === "POST" && req.headers.get("x-fkit") !== "1") return new Response("forbidden", { status: 403 });
 
   if (req.method === "GET" && url.pathname === "/") return new Response(Bun.file(join(HOME, "index.html")));
-  if (req.method === "GET" && url.pathname === "/palette") return new Response(Bun.file(join(HOME, "apps", "fkit", "palette.html")));
+  if (req.method === "GET" && url.pathname === "/palette") return new Response(Bun.file(PALETTE), { headers: { "Cache-Control": "no-store" } });
+  // the page's version: it reloads itself when the file changed since it loaded
+  if (req.method === "GET" && url.pathname === "/api/palette-version") return json({ v: (await stat(PALETTE)).mtimeMs });
   if (req.method === "GET" && url.pathname === "/api/tools") return json(await loadTools());
   if (req.method === "GET" && url.pathname === "/api/file") { // previews: only files a tool returned
     const p = url.searchParams.get("path") ?? "";
