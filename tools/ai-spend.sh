@@ -4,4 +4,4 @@
 # returns: csv
 # opt:  -b | By | project | project,model,day,hour,session
 # file:  -o | Save to
-exec "$(dirname "$0")/../lib/data.py" "$0" "$@"
+exec "$(dirname "$0")/../lib/machine.py" "$0" "$@"

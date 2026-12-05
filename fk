@@ -60,10 +60,10 @@ case "${1:-}" in
     need_bun; exec bun "$FK_HOME/server.ts" ;;
   sig|check)
     need_bun; exec bun "$FK_HOME/lib/sig.ts" "$@" ;;
-  verify)   # headers, fk's behavior, the data tools' invariants, every script parses, shellcheck
+  verify)   # headers, fk's behavior, the Python tools' tests, every script parses, shellcheck
     need_bun; (cd "$FK_HOME" && bun test lib/)
-    if command -v uv >/dev/null; then "$FK_HOME/lib/data_test.py"
-    else echo "(uv not installed: the data tools' tests were skipped)"; fi
+    if command -v uv >/dev/null; then "$FK_HOME/lib/data_test.py" && "$FK_HOME/lib/machine_test.py"
+    else echo "(uv not installed: the Python tools' tests were skipped)"; fi
     scripts=("$FK_HOME/fk" "$FK_HOME/template.sh" "$FK_HOME"/lib/*.sh "$TOOLS"/*.sh)
     for f in "${scripts[@]}"; do bash -n "$f" || exit 1; done
     if command -v shellcheck >/dev/null; then shellcheck -S warning -x -P SCRIPTDIR "${scripts[@]}"

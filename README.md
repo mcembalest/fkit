@@ -1,9 +1,22 @@
 # FKit
 
-A personal function kit: small, general-purpose tools of any kind (the F is any function), each one
-script with a CLI and a GUI form for free, typed by two header lines and composed with pipes.
-Needs bash and bun; ffmpeg for video tools; uv for the Python tools (data, models, tables), which
-install their own pinned environment on first use. Works offline except for downloads.
+A personal function kit: one place for every local tool, instead of a sprawl of scripts.
+Each tool is a function (F = function): one input, options, one result. Its header comments are
+its whole interface, so every tool gets a command line, a GUI form and type checks for free, and
+tools compose with pipes.
+
+Goals:
+- **One kit for everything local**: data, models, media, files, services, this machine. A new
+  ability becomes a tool here, so it is findable (`fk`), documented by its header and composable.
+- **Any language**: a tool is a header plus a body that runs anything (bash, Python, a Go or Rust
+  binary). fk talks to tools only through arguments, stdout and the `output:` line.
+- **Small and clear**: one tool answers one question. Wrap what FKit adds; don't put middleware
+  over CLIs that already work.
+- **Safe and offline**: a tool never overwrites its input, outputs appear atomically, and
+  everything runs locally except downloads and service APIs.
+
+Needs bash and bun; per tool, whatever its body runs (ffmpeg for media, uv for Python tools,
+which install their own pinned environment on first use).
 
 ```
 fkit/
@@ -15,8 +28,11 @@ fkit/
   tools/*.sh       one file per tool
   lib/tools.ts     reads tool signatures from their header comments (GUI, fk sig, fk check)
   lib/*.test.ts    fk verify: tool headers, types, fk's own behavior (pipes, '-', exit codes)
-  lib/data.py      the Python tools: datasets, models, tables, plots (one uv script)
-  lib/data_test.py fk verify: invariants of the data tools (splits, leakage, seeds, sizes)
+  lib/cli.py       the command line for Python tools: parses a tool's header (standard library)
+  lib/data.py      data tools: datasets, models, tables, plots (numpy, pandas, torch, ...)
+  lib/machine.py   machine tools: AI spend, battery, processes left running (standard library)
+  lib/*_test.py    fk verify: the Python tools' invariants and parsers
+  bar/             Usage.app, a menu bar dashboard over the machine tools (bar/build.sh)
   lib/fk.sh        helpers for bash tools: atomic outputs, never overwrite the input
   lib/progress.py  the one progress bar (downloads, training); `progress.py watch` for bash tools
 ```
@@ -47,7 +63,6 @@ machine   ai-spend  text -> csv            Claude Code cost by project, model, d
           left-running  text -> csv        big or busy processes up longer than N, and what keeps the Mac awake
 ```
 
-`bar/` is a menu bar app over the machine tools: `bar/build.sh` builds and starts Usage.app.
 
 Data, models and plots land in `~/fkit-data` (set `FK_DATA` to move it); downloads are cached in
 `~/.cache/fkit`. Each derived dataset records the steps that made it, so a leaderboard row says
@@ -138,11 +153,17 @@ is a `file`; `text` is data, not a path (`text/json` is text that is JSON).
 fk new reverse          # creates tools/reverse.sh from template.sh
 ```
 
-Edit the ffmpeg line and the header comments. The `# desc:`, `# opt:` and `# flag:` lines
+Edit the header comments and the body. The `# desc:`, `# opt:` and `# flag:` lines
 become the tool's description and GUI form automatically. Click "Reload tools" in the GUI to see it.
 Print `output: <path>` at the end of a tool to enable the GUI's "Open output" button.
 
-A Python tool is only a header and one line, `exec "$(dirname "$0")/../lib/data.py" "$0" "$@"`,
-plus a function in `lib/data.py` named after the tool, taking `(input, opts)` and returning a path
-(or text). Its header is its whole CLI: `lib/data.py` parses arguments from the same `# opt:` and
-`# flag:` lines the GUI reads, so the interface is written down once. Run `fk verify` after.
+The body can be in any language:
+- **bash**: write it in the file, as the template does.
+- **Python**: one line, `exec "$(dirname "$0")/../lib/<module>.py" "$0" "$@"`, plus a function in
+  that module named after the tool, taking `(input, opts)` and returning a path (or text).
+  `lib/cli.py` parses the arguments from the same `# opt:` and `# flag:` lines the GUI reads, so
+  the interface is written down once. Group tools into modules by their dependencies.
+- **Anything else** (Go, Rust, ...): exec its binary with the arguments; it prints its result
+  (or `output: <path>`) like any other tool.
+
+Run `fk verify` after.
