@@ -3,59 +3,48 @@
 A wallet of typed functions. Each function takes one input and returns one result, and can be
 written in any language. After `eval "$(~/fkit/fk env)"`, each one is a command you can pipe.
 
-## Compare models as the data grows
+## Examples
 
-Does a CNN beat a random forest on Fashion-MNIST? It depends on how much data it gets:
+Three examples of using fkit, each a few lines of bash. Each function hands the next a file
+path, so the data stays on disk and only results print.
 
-```
+<table>
+<tr><th>Example</th><th>Code</th><th>Result</th></tr>
+<tr>
+<td><b>Compare models as the data grows</b><br><br>Forest or CNN on Fashion-MNIST, at three training sizes. Each result records the steps that made it, and <code>leaderboard</code> ranks them.</td>
+<td><pre>
 d=$(dataset-get fashion-mnist)
-for n in 1000 10000 60000; do for a in forest cnn; do
-  ds-sample -n $n -t 5000 "$d" | train -a $a -e 3 | evaluate
-done; done
+for n in 1000 10000 60000; do
+  for a in forest cnn; do
+    ds-sample -n $n -t 5000 "$d" |
+      train -a $a -e 3 | evaluate
+  done
+done
 leaderboard
-```
-```
-dataset        prep                    algo    accuracy  macro_f1  train_s
-fashion-mnist  sample n=60000 t=5000   cnn     0.8964    0.8963    5.21
-fashion-mnist  sample n=60000 t=5000   forest  0.8842    0.8842    5.89
-fashion-mnist  sample n=10000 t=5000   forest  0.8532    0.8500    1.13
-fashion-mnist  sample n=10000 t=5000   cnn     0.8378    0.8284    1.35
-fashion-mnist  sample n=1000 t=5000    forest  0.8172    0.8133    0.64
-fashion-mnist  sample n=1000 t=5000    cnn     0.6886    0.6698    0.82
-```
-
-![Accuracy by training size: the forest leads at 1,000 and 10,000 images, the CNN at 60,000](docs/models.png)
-
-Each step passes the next a file path, so 60,000 images move through the pipe and only the
-table prints. Every result records the steps that made it, which is where `prep` comes from.
-
-## Turn a film into an ordering puzzle
-
-One frame every 70 seconds of *Big Buck Bunny*, shuffled. `shuffle` writes the true order beside
-its output, and `score` grades a guess against it:
-
-```
-chunk -m frame -n 70 bunny.mp4 | shuffle -s 7
-score -p guess.json bunny_chunks_shuffled
-```
-```
-{"n": 9, "exact": 0.7778, "adjacent": 0.75, "kendall_tau": 0.9444}
-```
-
-![Nine shuffled frames, then the same frames in the order the record restores](docs/puzzle.png)
-
-This guess put the credits last; the film has one more shot after them. The same `shuffle`
-scrambles a CSV's rows or a file's lines, and `chunk -m clip` cuts video clips in place of frames.
-
-## See where the battery went
-
-```
+</pre></td>
+<td><img src="docs/models.png" width="420" alt="Accuracy by training size: the forest leads at 1,000 and 10,000 images, the CNN at 60,000"></td>
+</tr>
+<tr>
+<td><b>Turn a film into an ordering puzzle</b><br><br>One frame every 70 seconds of <i>Big Buck Bunny</i>, shuffled. <code>shuffle</code> keeps the true order beside its output; <code>score</code> grades a guess.</td>
+<td><pre>
+chunk -m frame -n 70 bunny.mp4 |
+  shuffle -s 7
+score -p guess.json \
+  bunny_chunks_shuffled
+# {"n": 9, "exact": 0.7778,
+#  "adjacent": 0.75,
+#  "kendall_tau": 0.9444}
+</pre></td>
+<td><img src="docs/puzzle.png" width="420" alt="Nine shuffled frames, then the same frames in their true order"></td>
+</tr>
+<tr>
+<td><b>See where the battery went</b><br><br>The last 24 hours of <code>pmset</code>'s log as a CSV of time, charge and power source.</td>
+<td><pre>
 battery-log 24h
-```
-
-![Battery charge over 24 hours, with the plugged-in spans shaded](docs/battery.png)
-
-`battery-log` reads `pmset`'s log into a CSV of time, charge and power source; plotted above.
+</pre></td>
+<td><img src="docs/battery.png" width="420" alt="Battery charge over 24 hours, with the plugged-in spans shaded"></td>
+</tr>
+</table>
 
 ## Functions
 
