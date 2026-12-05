@@ -21,7 +21,8 @@ Results go to `~/fkit-data` (`FK_DATA`), downloads to `~/.cache/fkit`.
 data      dataset-get  text -> dataset     ds-sample ds-scale  dataset -> dataset
           csv-to-ds    csv -> dataset      ds-info             dataset -> text/json
 models    train        dataset -> model    evaluate            model -> json/metrics
-          leaderboard  folder -> csv       predict             model -> csv
+          leaderboard  folder/metrics -> csv
+          predict      model -> csv
 tables    csv-stats    csv -> text/json    csv-plot            csv -> image
 machine   ai-spend battery-log left-running  text -> csv
 services  forall-bench text -> text
