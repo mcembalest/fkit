@@ -14,7 +14,7 @@ CACHE = Path(os.environ.get("FK_CACHE", Path.home() / ".cache" / "fkit"))
 
 # ---- the header is the CLI ---------------------------------------------------------------
 def spec(tool: Path):
-    s = {"name": tool.stem, "input": "video", "returns": "", "opts": {}, "flags": {}, "desc": ""}
+    s = {"name": tool.stem, "input": "file", "returns": "", "opts": {}, "flags": {}, "desc": ""}
     for line in tool.read_text().splitlines():
         if not line.startswith("#"):
             if line.strip():

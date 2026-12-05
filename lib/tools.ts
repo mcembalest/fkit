@@ -10,7 +10,7 @@ export type Tool = { name: string; desc: string; input: string; returns: string;
 export const TOOLS = join(import.meta.dir, "..", "tools");
 
 export function parseTool(file: string, text: string): Tool {
-  const t: Tool = { name: file.replace(/\.sh$/, ""), desc: "", input: "video", returns: "", opts: [], flags: [] };
+  const t: Tool = { name: file.replace(/\.sh$/, ""), desc: "", input: "file", returns: "", opts: [], flags: [] };
   for (const line of text.split("\n")) {
     if (!line.startsWith("#")) {
       if (line.trim()) break;

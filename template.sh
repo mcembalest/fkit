@@ -6,7 +6,7 @@
 #
 # Header lines drive both `fk` and the GUI:
 #   # desc: text                          description (several lines are joined)
-#   # input: video|json|file|folder|text   what the main input is (sets its Choose… dialog; default video, so always set it;
+#   # input: video|json|file|folder|text   what the main input is (sets its Choose… dialog; default file;
 #                                         text = a plain typed value, no Choose… button)
 #   # returns: video|json|file|folder|text what the tool gives back: the path on its "output:" line,
 #                                         or text = data written to stdout (text/json if it is JSON).

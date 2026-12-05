@@ -105,7 +105,7 @@
   </div>
   <div class="card">
     <div class="row">
-      <input type="text" id="input" placeholder="Input video — paste a path or choose…" spellcheck="false">
+      <input type="text" id="input" placeholder="Input — paste a path or choose…" spellcheck="false">
       <button class="btn" id="pick">Choose…</button>
     </div>
     <div class="opts" id="opts"></div>
@@ -163,7 +163,7 @@ function select(name) {
   $("title").textContent = current.name;
   const textInput = current.input === "text";
   $("input").placeholder = textInput ? "Input — type a value (see the description)"
-    : `Input ${current.input || "video"} — paste a path or choose…`;
+    : `Input ${current.input || "file"} — paste a path or choose…`;
   $("pick").style.display = textInput ? "none" : "";
   $("desc").textContent = current.desc;
   const saved = JSON.parse(store.get("fk.opts." + name) || "{}");
@@ -291,7 +291,7 @@ $("reload").onclick = loadTools;
 $("openTools").onclick = () => post("/api/open-tools");
 $("reveal").onclick = () => outputPath && post("/api/reveal", { path: outputPath });
 $("pick").onclick = async () => {
-  const { path } = await (await post("/api/pick", { kind: (current?.input || "video").split("/")[0], near: $("input").value })).json();
+  const { path } = await (await post("/api/pick", { kind: (current?.input || "file").split("/")[0], near: $("input").value })).json();
   if (path) { $("input").value = path; store.set("fk.input", path); }
 };
 $("input").value = store.get("fk.input") || "";
