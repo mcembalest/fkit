@@ -132,6 +132,67 @@ def readings(log_text, start):
     return pts
 
 
+SAMPLES = DATA / "machine" / "power_samples.csv"
+
+
+def proc_name(comm, vm):
+    """Readable name for a process path; the macOS VM process gets the tool that started it."""
+    if re.search(r"Virtualization\.VirtualMachine", comm):
+        return f"VM ({vm})" if vm else "VM"
+    return Path(comm).name
+
+
+def sample_power():
+    """One reading of `top`'s energy impact per process, added to SAMPLES, which keeps 7 days (top's first reading is all zeros: take the second)."""
+    out = subprocess.run(["top", "-l", "2", "-s", "1", "-n", "40", "-o", "power", "-stats", "pid,power"],
+                         capture_output=True, text=True).stdout
+    last = out[out.rfind("PID"):]
+    comms = dict(l.split(None, 1) for l in subprocess.run(["ps", "-Ao", "pid=,comm="], capture_output=True, text=True).stdout.split("\n") if l.strip())
+    vm = "colima" if any("colima" in c for c in comms.values()) else ""
+    agg = {}
+    for pid, p in re.findall(r"^(\d+)\s+([\d.]+)", last, re.M):
+        if pid in comms and float(p) >= 1:
+            n = proc_name(comms[pid].strip(), vm)
+            agg[n] = agg.get(n, 0) + float(p)
+    now = datetime.now().astimezone()
+    t = now.strftime("%Y-%m-%d %H:%M:%S %z")
+    keep = (now - timedelta(days=7)).strftime("%Y-%m-%d")
+    old = [r for r in csv.reader(open(SAMPLES))][1:] if SAMPLES.exists() else []
+    rows = [r for r in old if r[0] >= keep] + ([[t, n, round(p, 1)] for n, p in agg.items()] or [[t, "", 0]])
+    def w(f):
+        with open(f, "w", newline="") as h:
+            csv.writer(h).writerows([["time", "name", "power"], *rows])
+    SAMPLES.parent.mkdir(parents=True, exist_ok=True)
+    atomic(SAMPLES, w)
+
+
+def power_between(a, b):
+    """{name: mean energy impact} over the samples taken from a to b, and how many samples."""
+    if not SAMPLES.exists():
+        return {}, 0
+    times, tot = set(), {}
+    for r in csv.DictReader(open(SAMPLES)):
+        t = datetime.strptime(r["time"], "%Y-%m-%d %H:%M:%S %z")
+        if a <= t <= b:
+            times.add(t)
+            if r["name"]:
+                tot[r["name"]] = tot.get(r["name"], 0) + float(r["power"])
+    return {n: p / len(times) for n, p in tot.items()}, len(times)
+
+
+def power_log(inp, opts):
+    start = since(inp)
+    sample_power()
+    avg, n = power_between(start, datetime.now().astimezone())
+    total = sum(avg.values()) or 1
+    rows = sorted(([k, round(v, 1), round(100 * v / total, 1)] for k, v in avg.items()), key=lambda r: -r[1])
+    cols = ["name", "avg_power", "share_pct"]
+    o = save_csv(f"power_{inp}", opts, rows, cols)
+    log(table(rows[:15], cols, "no samples yet"))
+    log(f"{n} samples since {start:%Y-%m-%d %H:%M} (energy impact from top; each run adds one, so run it on a timer)")
+    return o
+
+
 def battery_log(inp, opts):
     start = since(inp)
     pts = readings(subprocess.run(["pmset", "-g", "log"], capture_output=True, text=True).stdout, start)
@@ -155,6 +216,10 @@ def battery_log(inp, opts):
         for r, a, b in reversed(steep):
             if r > 0:
                 log(f"  steep: {a[0]:%m-%d %H:%M} -> {b[0]:%H:%M}  {a[1]}% -> {b[1]}%  ({r:.0f}%/h)")
+                avg, n = power_between(a[0], b[0])
+                if n:
+                    top = sorted(avg.items(), key=lambda x: -x[1])[:4]
+                    log(f"         most power ({n} samples): " + ", ".join(f"{k} {v:.0f}" for k, v in top))
     return o
 
 
@@ -173,15 +238,29 @@ def left_running(inp, opts):
         pid = int((re.search(r"Created for PID: (\d+)", blk) or h)[1])
         res = re.search(r"Resources: (.+)", blk)
         awake[pid] = res[1].strip() if res else h[4]
-    rows = []
-    ps = subprocess.run(["ps", "-Ao", "pid=,etime=,time=,rss=,comm="], capture_output=True, text=True).stdout
+    rows, procs = [], {}
+    ps = subprocess.run(["ps", "-Ao", "pid=,ppid=,etime=,time=,rss=,comm="], capture_output=True, text=True).stdout
     for line in ps.splitlines():
-        pid, et, ct, rss, comm = line.split(None, 4)
+        f = line.split(None, 5)
+        procs[int(f[0])] = (int(f[1]), f[5])
+    vm = "colima" if any("colima" in c for _, c in procs.values()) else ""
+    def starter(pid):
+        """The first parent that isn't a shell: who ran this command."""
+        for _ in range(10):
+            pid = procs.get(pid, (0, ""))[0]
+            name = Path(procs.get(pid, (0, ""))[1]).name.lstrip("-")
+            if pid <= 1 or name not in ("zsh", "bash", "sh", "env", "timeout", "nohup"):
+                return name if pid > 1 else ""
+        return ""
+    for line in ps.splitlines():
+        pid, _, et, ct, rss, comm = line.split(None, 5)
         pid, up, cpu, mb = int(pid), secs(et), secs(ct), int(rss) / 1024
         system = comm.startswith(("/System/", "/usr/", "/sbin/", "/Library/Apple/")) and not re.search(r"Virtualiz|qemu", comm)
         busy = mb >= min_mb or cpu / max(up, 1) > .05
+        if pid in awake and Path(comm).name == "caffeinate" and starter(pid):
+            awake[pid] = f"caffeinate, started by {starter(pid)}"
         if pid in awake or (up >= age and busy and not system):
-            rows.append([pid, Path(comm).name, round(up / 3600, 1), round(mb), round(cpu / 3600, 2),
+            rows.append([pid, proc_name(comm, vm), round(up / 3600, 1), round(mb), round(cpu / 3600, 2),
                          round(100 * cpu / max(up, 1), 1), awake.get(pid, ""), comm])
     rows.sort(key=lambda r: (not r[6], -r[3]))
     cols = ["pid", "name", "up_hours", "mem_mb", "cpu_hours", "avg_cpu_pct", "keeps_awake", "path"]
