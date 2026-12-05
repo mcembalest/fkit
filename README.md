@@ -45,10 +45,6 @@ $ fk check chunk leaderboard
 chunk -> leaderboard: chunk returns folder/chunks/same, leaderboard takes folder/metrics
 ```
 
-Drop a file on fkit in the menu bar to see everything it can become, and run any route:
-
-![The map after dropping a CSV](docs/map.png)
-
 ## Functions
 
 ```
