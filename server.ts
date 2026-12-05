@@ -8,6 +8,7 @@ import { loadTools, TOOLS } from "./lib/tools.ts";
 const HOME = import.meta.dir;
 const PORT = Number(process.env.FK_PORT ?? 4747);
 const URL_BASE = `http://localhost:${PORT}`;
+const OUTPUTS = new Set<string>(); // paths tools returned this session: the only files /api/file serves
 const ENV = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${homedir()}/.local/bin:${process.env.PATH ?? ""}` };
 
 // ---- helpers ---------------------------------------------------------------
@@ -52,12 +53,15 @@ async function runTool(body: any, signal: AbortSignal): Promise<Response> {
   const stop = () => killTree(proc.pid);
   signal.addEventListener("abort", stop);
 
+  let log = "";
   const stream = new ReadableStream<Uint8Array>({
     async start(ctrl) {
-      const pump = async (s: ReadableStream<Uint8Array>) => { for await (const c of s) ctrl.enqueue(c); };
+      const dec = new TextDecoder();
+      const pump = async (s: ReadableStream<Uint8Array>) => { for await (const c of s) { log += dec.decode(c, { stream: true }); ctrl.enqueue(c); } };
       await Promise.all([pump(proc.stdout), pump(proc.stderr)]);
       const code = await proc.exited;
       signal.removeEventListener("abort", stop);
+      for (const m of log.matchAll(/^output: (.+)$/gm)) OUTPUTS.add(m[1].trim());
       try {
         ctrl.enqueue(new TextEncoder().encode(`\n[exit ${code}]\n`));
         ctrl.close();
@@ -80,7 +84,12 @@ async function handle(req: Request): Promise<Response> {
   if (req.method === "POST" && req.headers.get("x-fkit") !== "1") return new Response("forbidden", { status: 403 });
 
   if (req.method === "GET" && url.pathname === "/") return new Response(Bun.file(join(HOME, "index.html")));
+  if (req.method === "GET" && url.pathname === "/palette") return new Response(Bun.file(join(HOME, "apps", "fkit", "palette.html")));
   if (req.method === "GET" && url.pathname === "/api/tools") return json(await loadTools());
+  if (req.method === "GET" && url.pathname === "/api/file") { // previews: only files a tool returned
+    const p = url.searchParams.get("path") ?? "";
+    return OUTPUTS.has(p) ? new Response(Bun.file(p)) : new Response("not found", { status: 404 });
+  }
   if (req.method !== "POST") return new Response("not found", { status: 404 });
 
   const body = await req.json().catch(() => ({}));
@@ -120,6 +129,17 @@ async function handle(req: Request): Promise<Response> {
       const s = await stat(p).catch(() => null);
       if (!s) return json({ error: "not found" }, 404);
       await sh(s.isDirectory() ? ["open", p] : ["open", "-R", p]);
+      return json({ ok: true });
+    }
+    case "/api/kind": { // what a dropped path is: folder, or a file and its extension
+      const p = String(body.path ?? "").replace(/^~(?=\/|$)/, homedir());
+      const s = await stat(p).catch(() => null);
+      return json(s ? { path: p, folder: s.isDirectory(), ext: s.isDirectory() ? "" : (p.split("/").pop()!.includes(".") ? p.split(".").pop()!.toLowerCase() : "") } : { path: p, missing: true });
+    }
+    case "/api/open": { // open with the default app
+      const p = String(body.path ?? "");
+      if (!(await stat(p).catch(() => null))) return json({ error: "not found" }, 404);
+      await sh(["open", p]);
       return json({ ok: true });
     }
     case "/api/open-tools":

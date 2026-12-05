@@ -32,7 +32,7 @@ fkit/
   lib/data.py      data tools: datasets, models, tables, plots (numpy, pandas, torch, ...)
   lib/machine.py   machine tools: AI spend, battery, processes left running (standard library)
   lib/*_test.py    fk verify: the Python tools' invariants and parsers
-  bar/             Usage.app, a menu bar dashboard over the machine tools (bar/build.sh)
+  apps/            menu bar apps (apps/build.sh <name>): fkit = palette, usage = dashboard
   lib/fk.sh        helpers for bash tools: atomic outputs, never overwrite the input
   lib/progress.py  the one progress bar (downloads, training); `progress.py watch` for bash tools
 ```
@@ -146,6 +146,16 @@ is a `file`; `text` is data, not a path (`text/json` is text that is JSON).
   `-`, exit codes), the data tools' invariants (train and test never share a row, ds-scale and
   ds-pca learn from the training split only, a seed fixes the result, samples have the sizes asked
   for), and that every script parses and passes shellcheck (if installed).
+
+## Menu bar apps
+
+```
+apps/build.sh fkit      # FKit: search and run tools (⌥⌘K); drop a file on the icon for the tools that take it
+apps/build.sh usage     # Usage: Claude Code spend, battery and processes left running
+```
+
+Each is `apps/<name>/main.swift` (a status item hosting a web view) plus its page. Add the .app
+to Login Items to keep it.
 
 ## Add a tool
 
