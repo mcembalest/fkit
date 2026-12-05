@@ -2,7 +2,7 @@
 // so these tests don't depend on which functions the kit holds.
 // Runs fk with /bin/bash, the bash 3.2 that macOS ships, which fk must keep working on.
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -48,7 +48,7 @@ cp "$in" "$out"; echo "output: $out"
 const FK = join(import.meta.dir, "..", "fk");
 function sh(line: string) {
   const p = Bun.spawnSync(["/bin/bash", "-c", `fk() { /bin/bash "$FK" "$@"; }; ${line}`],
-    { cwd: dir, env: { ...process.env, FK, FK_FUNCTIONS: fns }, stdin: "ignore" });
+    { cwd: dir, env: { ...process.env, FK, FK_FUNCTIONS: fns, FK_CALLS: `${dir}/calls/calls.jsonl` }, stdin: "ignore" });
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
 }
 
@@ -95,4 +95,14 @@ test("failures propagate through fk and through pipes", () => {
   expect(sh("fk copy p.txt -o e.txt | cat").out).toBe("");
   expect(sh("set -o pipefail; fk copy nope | fk copy -").code).not.toBe(0);
   expect(sh("fk count - </dev/null").code).toBe(1);                  // '-' with nothing on stdin
+});
+
+test("every call is recorded; the log page links an output to the call that used it", async () => {
+  sh("fk copy -o r1.txt x.txt | fk copy -o r2.txt");
+  const calls = join(dir, "calls", "calls.jsonl");
+  for (let i = 0; i < 100 && !(existsSync(calls) && readFileSync(calls, "utf8").includes("r2.txt")); i++) await Bun.sleep(100);
+  const page = Bun.spawnSync([join(import.meta.dir, "calls.py"), "page"], { env: { ...process.env, FK_CALLS: calls } });
+  const doc = readFileSync(page.stdout.toString().trim(), "utf8");
+  expect(doc).toContain("r2.txt");
+  expect(doc).toMatch(/← copy/);                                     // r2's input came from the call that made r1.txt
 });

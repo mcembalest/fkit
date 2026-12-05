@@ -9,6 +9,11 @@
 #   fk sig [fn]           signatures: name  input -> returns
 #   fk check a b ...        check that a's return fits b's input, and so on
 #   fk new <name>           create a new function from a template
+#   fk log                  open the run log: every call, newest first, with what it made
+#   fk why <path>           the calls that made a file
+#
+# Every call that returns a path is recorded (FK_CALLS, default ~/.local/state/fkit/calls.jsonl;
+# FK_CALLS=off records nothing).
 #
 # Composition is ordinary Unix: when fk's stdout is not a terminal, a function that
 # returns a path prints only that path on stdout (its log goes to stderr), so
@@ -70,7 +75,11 @@ case "${1:-}" in
       [ -z "$(header old "$f")" ] || continue                 # old names still run, but aren't listed
       printf "  %-18s %s\n" "$(basename "$f" .sh)" "$(header desc "$f")"
     done
-    echo; echo "fk <function> [args] | fk sig | fk check a b | fk verify | fk new <name> | fk env" ;;
+    echo; echo "fk <function> [args] | fk log | fk why <path> | fk sig | fk check a b | fk verify | fk new <name> | fk env" ;;
+  log)
+    open "$("$FK_HOME/lib/calls.py" page)" ;;
+  why)
+    exec "$FK_HOME/lib/calls.py" why "${2:?usage: fk why <path>}" ;;
   env)
     link_bin; printf 'export PATH="%s:$PATH"\n' "$BIN" ;;
   sig|check)
@@ -136,7 +145,7 @@ case "${1:-}" in
     # carries only the returned path(s) and everything else goes to stderr.
     rec=$(mktemp); trap 'rm -f "$rec"' EXIT
     if [ -t 1 ] || [ "${FK_LOG:-}" = 1 ]; then tty=1; else tty=0; fi
-    set +e
+    set +e; t0=${EPOCHREALTIME:-$(date +%s)}
     "$BASH" "$fn" "$@" | while IFS= read -r l || [ -n "$l" ]; do
       case $l in
         "output: "*) p=${l#output: }; printf '%s\n' "$p" >> "$rec"
@@ -146,6 +155,11 @@ case "${1:-}" in
     done
     status=${PIPESTATUS[0]}
     set -e
+    if [ "${FK_CALLS:-}" != off ]; then               # record the call in the background: a pipe never waits on it
+      keep=$(mktemp); cp "$rec" "$keep"
+      ( "$FK_HOME/lib/calls.py" record "$fn" "$status" "$t0" "$in" "${matched:-}" "$returns" "$keep" ${opts[@]+"${opts[@]}"} \
+          && "$FK_HOME/lib/calls.py" page >/dev/null; rm -f "$keep" ) >/dev/null 2>&1 </dev/null &
+    fi
     [ "$status" -eq 0 ] || exit "$status"
     # Postcondition: the function returned something, and it is what the function declares.
     [ -s "$rec" ] || contract "$(basename "$fn" .sh) declares '# returns: $returns' but printed no output: line"
