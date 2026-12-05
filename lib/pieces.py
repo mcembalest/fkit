@@ -160,7 +160,7 @@ def shuffle(inp, opts):
         os.replace(tmp, out)
         d, video = meta.get("chunk_seconds"), meta.get("kind") == "video"
         base = Path(meta.get("source", src)).stem
-        # the shape frame-shuffle runs have, so shuffle-score, shuffle-render and submission-render take it
+        # a video run also records what rendering it again needs (mode, seconds, fps, file names)
         order |= {k2: meta[k2] for k2 in ("mode", "chunk_seconds", "fps", "source_duration_seconds") if k2 in meta}
         order |= {"source": meta.get("source", str(src)), "num_chunks": n, "permutation": perm,
                   "chunks_folder": out.name, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),

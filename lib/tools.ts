@@ -41,7 +41,7 @@ export async function loadTools(): Promise<Tool[]> {
   return Promise.all(names.map(async (n) => parseTool(n, await Bun.file(join(TOOLS, n)).text())));
 }
 
-// Types are words, refined with "/": json/shuffle-run is a json, which is a file.
+// Types are words, refined with "/": json/metrics is a json, which is a file.
 // "returns: same" gives back the type it was given (see returned()).
 export const returned = (t: Tool, given: string) => (t.returns === "same" ? given : t.returns);
 // A value of type `have` can be passed where `want` is expected when `want` is `have`

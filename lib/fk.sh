@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Shared helpers for bash tools: source "$(dirname "$0")/../lib/fk.sh"
-# The same safety rules as lib/data.py: a tool never writes over its input, and outputs
+# Every tool keeps the same safety rules: it never writes over its input, and outputs
 # appear atomically (written to a temp name, then renamed), so a reader never sees half a file.
 set -euo pipefail
 
