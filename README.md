@@ -56,13 +56,9 @@ models    train        dataset -> model    evaluate            model -> json/met
 order     shuffle      video|csv|file|folder/chunks -> same
           chunk        video|csv|file -> folder/chunks/same
 machine   ai-spend battery-log left-running  text -> csv
-services  forall-bench text -> text
 video     render       folder/chunks/video -> same       reorder  folder/chunks/video -> video
-          score        folder/chunks -> text/json        report   folder/runs -> file/html
+          score        folder/chunks -> text/json
 ```
-
-The forall-bench token comes from `FORALL_API_TOKEN`, the Keychain item `forall-api-token`, or
-`~/.config/forall/token`.
 
 ## Use
 
@@ -99,7 +95,6 @@ after adding a function by hand); `fk <function>` also runs one.
 
 ```
 apps/build.sh fkit     # the map of every function (⌥⌘K); drop a file to see where it can go
-apps/build.sh usage    # Claude Code spend, battery, processes left running
 ```
 
 `fk gui` opens the same functions in a browser.
@@ -108,5 +103,5 @@ apps/build.sh usage    # Claude Code spend, battery, processes left running
 
 `fk new name` starts one from `template.sh`. For a Python function, the body is one line,
 `exec "$(dirname "$0")/../lib/<module>.py" "$0" "$@"`, and the module defines a function named
-after the function. Modules are grouped by dependency: `data.py` (numpy, torch), `machine.py`
+after the function. Modules are grouped by dependency: `data.py` (numpy, torch), `machine.py` and `pieces.py`
 (standard library).
