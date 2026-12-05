@@ -138,12 +138,21 @@ function typeOf(k) {
 }
 function fits(have, want) {
   if (!have || !want) return false;
+  if (want.includes("|")) return want.split("|").some(w => fits(have, w));
   if (have === want || have.startsWith(want + "/")) return true;
   const base = have.split("/")[0];
   return want === "file" && base !== "folder" && base !== "text";
 }
 // a tool that reads the world starts at its source ("@pmset"); the text it takes is a parameter
-const inNode = t => t.from ? "@" + t.from : t.input;
+const inNodes = t => t.from ? ["@" + t.from] : t.input.split("|");     // a tool may take several types
+const outNode = (t, s) => t.returns === "same" ? s : t.returns;           // "same": gives back what it took
+const pickKind = t => { const ks = new Set(t.input.split("|").map(x => x.split("/")[0])); return ks.size === 1 ? [...ks][0] : "file"; };
+// the type a result has: its tool's return type, or for "same" the input type its path fits
+const resultType = (t, path) => {
+  if (t.returns !== "same") return t.returns;
+  const k = typeOf({ folder: !/\.[^/]+$/.test(path), ext: (path.match(/\.([^./]+)$/) || [])[1]?.toLowerCase() });
+  return t.input.split("|").find(a => fits(k, a) || (k === "folder" && a.startsWith("folder"))) || k;
+};
 const isSrc = n => n.startsWith("@"), label = n => isSrc(n) ? n.slice(1) : n;
 
 // ---- state ------------------------------------------------------------------------------
@@ -158,8 +167,8 @@ const savedOpts = n => JSON.parse(localStorage.getItem("fk-opts-" + n) || "{}");
 // ---- the graph: types, tools between them, columns by distance from raw inputs ------------
 function build() {
   const bundles = new Map(), loops = new Map(), nodes = new Set();
-  for (const t of tools) {
-    const s = inNode(t), d = t.returns; nodes.add(s); nodes.add(d);
+  for (const t of tools) for (const s of inNodes(t)) {
+    const d = outNode(t, s); nodes.add(s); nodes.add(d);
     const m = s === d ? loops : bundles, k = s + "\u0000" + d;
     if (!m.has(k)) m.set(k, { s, d, tools: [] });
     m.get(k).tools.push(t);
@@ -433,13 +442,14 @@ function showLog(text) { const l = $("#log"); if (!l) return; l.textContent = ti
 // a result: the file (with a preview), or the text; a file's type becomes the next place to stand
 function result(box, t, r) {
   const ok = r.code === 0, log = tidy(r.text).replace(/^output: .+$/gm, "").trim();
-  const onward = G.edges.some(e => e.s === t.returns) || G.loops.some(e => e.s === t.returns);
+  const rt = r.path ? resultType(t, r.path) : t.returns;
+  const onward = G.edges.some(e => e.s === rt) || G.loops.some(e => e.s === rt);
   let html = `<div class="card"><div class="status"><span class="sdot ${ok ? "ok" : "err"}"></span>${ok ? "Done" : r.code === -1 ? "Stopped" : `${esc(t.name)} failed · exit ${r.code}`}</div>`;
   if (ok && r.path) {
     html += `<div class="result-path">${esc(home(r.path))}</div>`;
     if (/\.(png|jpe?g|gif|webp)$/i.test(r.path)) html += `<img class="preview" src="/api/file?path=${encodeURIComponent(r.path)}&t=${Date.now()}">`;
     html += `<div class="row"><button class="btn" data-act="open">Open</button><button class="btn" data-act="reveal">Show in Finder</button><button class="btn" data-act="copy">Copy path</button><span class="grow"></span>`
-      + (onward ? `<button class="btn primary" data-act="on">Go on from ${esc(t.returns)} →</button>` : "") + `</div>`;
+      + (onward ? `<button class="btn primary" data-act="on">Go on from ${esc(rt)} →</button>` : "") + `</div>`;
     if (log) html += `<details style="margin-top:10px"><summary class="hint" style="padding:0;cursor:pointer">Log</summary><pre class="log">${esc(log)}</pre></details>`;
   } else if (ok) {
     let body = log; try { body = JSON.stringify(JSON.parse(log), null, 2); } catch {}
@@ -451,7 +461,7 @@ function result(box, t, r) {
     if (a === "open") post("/api/open", { path: r.path });
     if (a === "reveal") post("/api/reveal", { path: r.path });
     if (a === "copy" || a === "copytext") { native("copy", a === "copy" ? r.path : box.querySelector("pre.text").textContent); b.textContent = "Copied"; }
-    if (a === "on") { subject = { path: r.path, type: t.returns }; start = t.returns; goal = null; showMap(); }
+    if (a === "on") { subject = { path: r.path, type: rt }; start = rt; goal = null; showMap(); }
   });
   box.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
@@ -474,7 +484,7 @@ function openTool(t, input, opts) {
     </form></div><div id="out"></div>`;
   tv.querySelector(".back").onclick = back;
   tv.querySelectorAll(".seg").forEach(s => s.querySelectorAll("button").forEach(b => b.onclick = () => s.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b))));
-  $("#pick")?.addEventListener("click", async () => { const { path } = await (await post("/api/pick", { kind: t.input.split("/")[0], near: $("#in").value })).json(); if (path) $("#in").value = home(path); });
+  $("#pick")?.addEventListener("click", async () => { const { path } = await (await post("/api/pick", { kind: pickKind(t), near: $("#in").value })).json(); if (path) $("#in").value = home(path); });
   $("#f").onsubmit = e => { e.preventDefault(); runTool(); };
   (input || isText ? $("#run") : $("#in")).focus();
 }

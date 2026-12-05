@@ -5,7 +5,8 @@
 # opt:  -n | Lines | 10
 #
 # The header is the interface: fk, the GUI and type checks all read it.
-#   input/returns  a type: file, folder, csv, video, json/metrics (refined with /), or text (a value, not a path)
+#   input/returns  a type: file, folder, csv, video, json/metrics (refined with /), or text (a value, not a path);
+#                  input may list several (video|csv|file), and "returns: same" gives back the type it took
 #   opt:  -x | Label | default [| a,b,c]   an option (with choices: a toggle)
 #   flag: -x | Label                       on/off
 #   file: / dir: -x | Label                a path option with a Choose… button

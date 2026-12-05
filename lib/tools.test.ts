@@ -1,6 +1,6 @@
 // bun test lib/   (or: fk verify) — every tool's header is well formed.
 import { expect, test } from "bun:test";
-import { fits, loadTools } from "./tools.ts";
+import { fits, loadTools, returned } from "./tools.ts";
 
 const tools = await loadTools();
 
@@ -25,4 +25,11 @@ test("types: a refinement fits its base; every non-folder path fits file; text i
     ["json/metrics", "json", true], ["json", "json/metrics", false], ["csv", "file", true],
     ["file", "csv", false], ["folder", "file", false], ["text/json", "text", true], ["text", "file", false]];
   for (const [have, want, ok] of cases) expect([have, want, fits(have, want)]).toEqual([have, want, ok]);
+});
+
+test("types: a tool may take several; returns same gives back what it was given", () => {
+  expect(fits("csv", "video|csv|file")).toBe(true);
+  expect(fits("folder/chunks", "video|csv|file")).toBe(false);
+  expect(fits("folder/chunks", "folder/chunks|video")).toBe(true);
+  expect(returned({ returns: "same" } as any, "csv")).toBe("csv");
 });

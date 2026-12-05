@@ -105,8 +105,13 @@ case "${1:-}" in
     set -- ${opts[@]+"${opts[@]}"}
     if [ $have = 1 ]; then set -- "$@" "$in"; fi
     input=$(header input "$tool"); returns=$(header returns "$tool")
-    # Precondition: the input is what the tool declares.
-    if [ $have = 1 ]; then is_a "$in" "$input" || contract "input $in is not a $input"; fi
+    # Precondition: the input is one of the types the tool declares (the first that fits is its type).
+    if [ $have = 1 ]; then
+      matched=""; IFS='|' read -ra alts <<< "$input"
+      for t in "${alts[@]}"; do if is_a "$in" "$t"; then matched=$t; break; fi; done
+      [ -n "$matched" ] || contract "input $in is not a $input"
+      if [ "$returns" = same ]; then returns=$matched; fi
+    fi
     if [ "${returns%%/*}" = text ]; then                     # data on stdout: nothing to check
       exec "$BASH" "$tool" "$@"
     fi

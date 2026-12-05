@@ -455,6 +455,8 @@ def csv_plot(inp, opts):
 # ---- orderings ----------------------------------------------------------------------------
 def shuffle_score(inp, opts):
     from scipy.stats import kendalltau
+    if Path(inp).is_dir():                                   # a shuffled folder: its order sits beside it
+        inp = str(Path(inp)) + ".json"
     need_file(inp, "run JSON")
     truth = json.loads(Path(inp).read_text()).get("permutation")
     if not isinstance(truth, list):

@@ -23,10 +23,12 @@ data      dataset-get  text -> dataset     ds-sample ds-scale  dataset -> datase
 models    train        dataset -> model    evaluate            model -> json/metrics
           leaderboard  folder/metrics -> csv
           predict      model -> csv
+order     shuffle      video|csv|file|folder/chunks -> same
+          chunk        video|csv|file -> folder/chunks
 tables    csv-stats    csv -> text/json    csv-plot            csv -> image
 machine   ai-spend battery-log left-running  text -> csv
 services  forall-bench text -> text
-video     frame-shuffle shuffle-render shuffle-report shuffle-score submission-render
+video     shuffle-render shuffle-score submission-render shuffle-report   (frame-shuffle: until Dec 9)
 ```
 
 The forall-bench token comes from `FORALL_API_TOKEN`, the Keychain item `forall-api-token`, or
@@ -39,7 +41,12 @@ A type is a word, refined with `/`: `json/metrics` is a `json`, every path that 
 the header and exits 2 on a mismatch. Tools never overwrite their input, and outputs appear
 atomically.
 
-In a pipe, a tool that returns a path prints only the path, and `-` reads the input from stdin.
+A tool may take several types (`video|csv|file`), and `returns: same` gives back the type it was
+given: `shuffle` scrambles anything ordered and keeps it what it was. Functions grow this way: when
+a new use comes up, teach the existing function the new type instead of adding a sibling tool.
+
+In a pipe, a tool that returns a path prints only the path, and `-` reads the input from stdin:
+`fk chunk -n 2 clip.mp4 | fk shuffle - | fk shuffle-render -`.
 
 ## Menu bar
 

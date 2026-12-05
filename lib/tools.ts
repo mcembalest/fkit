@@ -41,11 +41,16 @@ export async function loadTools(): Promise<Tool[]> {
 }
 
 // Types are words, refined with "/": json/shuffle-run is a json, which is a file.
+// "returns: same" gives back the type it was given (see returned()).
+export const returned = (t: Tool, given: string) => (t.returns === "same" ? given : t.returns);
 // A value of type `have` can be passed where `want` is expected when `want` is `have`
 // or one of its prefixes; `file` takes anything that is a path to a file
 // (not a folder, and not `text`, which is data on stdout rather than a path).
+// A tool may take several types (video|csv|file); a value with several possible types fits if any does.
 export function fits(have: string, want: string): boolean {
   if (!have || !want) return false;
+  if (have.includes("|") || want.includes("|"))
+    return have.split("|").some((h) => want.split("|").some((w) => fits(h, w)));
   if (have === want || have.startsWith(want + "/")) return true;
   const base = have.split("/")[0];
   return want === "file" && base !== "folder" && base !== "text";
