@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# desc: A decision model picks one of the given choices for each piece; a CSV of answers.
+# desc: A decision model answers typed questions about each piece (yes/no probabilities, or choices); a CSV, one column per question.
 # input: csv|folder/chunks|file
 # returns: csv/answers
+# file: -f | Questions (JSON, TypeSafe format)
 # opt:  -q | Question |
-# opt:  -c | Choices, comma-separated |
+# opt:  -y | Yes means |
+# opt:  -n | No means |
+# opt:  -c | Choices, comma-separated (none: yes/no) |
 # opt:  -m | Model | auto | auto,jev,luna,claude
 # opt:  -b | Pieces per call (claude) | 40
 # file: -o | Save to

@@ -5,11 +5,17 @@
 # ///
 """FKit's judgment functions: a model reads each piece so the caller doesn't. Standard library only.
 
-decide: a decision ("System One") model answers one typed question about each piece, choosing from
-        the options given. Backends, picked by -m (auto: the first with a key):
-          jev     TypeSafe  POST https://api.typesafe.ai/v1/systemone   TYPESAFE_API_KEY
+decide: a decision ("System One") model answers typed questions about each piece. -f names a JSON
+        file of questions in TypeSafe's format ({"name": {"type": "noul", "instructions": ...}}), all
+        asked together, one column each (a noul's probability; a choice and its probability). Or one
+        question with -q. With no -c
+        it is a yes/no question and the answer is a probability (yes above 0.7, no below 0.3,
+        unsettled between); with -c it picks one of the choices. Backends, picked by -m (auto: the
+        first with a key):
+          jev     TypeSafe  POST https://api.typesafe.ai/v1/systemone
+                  key: TYPESAFE_API_KEY, or a login-Keychain item of that name
           luna    OpenAI    POST https://api.openai.com/v1/decisions    OPENAI_API_KEY
-          claude  the claude CLI, many pieces per call (no probabilities, so no confidence)
+          claude  the claude CLI, many pieces per call (no probabilities)
 ask:    a fresh language model reads each piece and answers a question in one line (claude CLI).
 
 Pieces: a CSV's rows (id = an "id" column, else the row number), a file's lines, or a chunks
@@ -26,6 +32,17 @@ from cli import die, log, num, atomic, out_path
 
 MAX_CHARS = 4000            # per piece, sent to a model
 WORKERS = 8
+YES, NO = 0.7, 0.3          # a yes/no probability above YES reads as yes, below NO as no
+
+
+def typesafe_key():
+    k = os.environ.get("TYPESAFE_API_KEY")
+    if not k and sys.platform == "darwin":
+        for name in ("TYPESAFE_API_KEY", "typesafe-api-key"):
+            r = subprocess.run(["security", "find-generic-password", "-s", name, "-w"], capture_output=True, text=True)
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.strip()
+    return k
 
 
 # ---- pieces ------------------------------------------------------------------------------
@@ -36,7 +53,7 @@ def pieces(inp):
         out = []
         for f in files:
             try:
-                out.append((f.name, f.read_text()))
+                t = f.read_text(); out.append((f.name, t, {"text": t}))
             except UnicodeDecodeError:
                 die(f"{f.name} is not text: decide and ask read text pieces")
         return out
@@ -45,8 +62,12 @@ def pieces(inp):
     if p.suffix.lower() in (".csv", ".tsv"):
         rows = list(csv.DictReader(io.StringIO(p.read_text()), dialect=csv.excel_tab if p.suffix.lower() == ".tsv" else csv.excel))
         key = next((k for k in (rows[0].keys() if rows else []) if k.lower() == "id"), None)
-        return [(r[key] if key else str(i), " | ".join(f"{k}: {v}" for k, v in r.items() if k != key)) for i, r in enumerate(rows)]
-    return [(str(i), line) for i, line in enumerate(p.read_text().splitlines()) if line.strip()]
+        out = []
+        for i, r in enumerate(rows):
+            st = {k: v for k, v in r.items() if k != key}
+            out.append((r[key] if key else str(i), " | ".join(f"{k}: {v}" for k, v in st.items()), st))
+        return out
+    return [(str(i), line, {"text": line}) for i, line in enumerate(p.read_text().splitlines()) if line.strip()]
 
 
 def write_csv(path: Path, header, rows):
@@ -60,13 +81,13 @@ def write_csv(path: Path, header, rows):
 def post(url, key, body, extra=None):
     req = urllib.request.Request(url, json.dumps(body).encode(), {"Authorization": f"Bearer {key}",
                                  "Content-Type": "application/json", **(extra or {})})
-    for attempt in range(4):
+    for attempt in range(6):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
-            if e.code in (429, 500, 502, 503, 504) and attempt < 3:
-                time.sleep(2 ** attempt); continue
+            if e.code in (429, 500, 502, 503, 504, 529) and attempt < 5:
+                time.sleep(float(e.headers.get("retry-after") or 2 ** attempt)); continue
             die(f"{url} answered {e.code}: {e.read()[:300].decode(errors='replace')}")
         except urllib.error.URLError as e:
             if attempt < 3:
@@ -74,27 +95,42 @@ def post(url, key, body, extra=None):
             die(f"{url}: {e.reason}")
 
 
-def jev(items, q, options, usage):
-    key = os.environ["TYPESAFE_API_KEY"]
+def question(q, options, yes_means, no_means):
+    if options:
+        return {"type": "choice", "instructions": q, "criteria": {o: o for o in options}}
+    crit = {k: v for k, v in (("true", yes_means), ("false", no_means)) if v}
+    return {"type": "noul", "instructions": q, **({"criteria": crit} if crit else {})}
+
+
+def jev_all(items, questions, usage):
+    """One request per piece: its state in named fields, every question asked together (read once, answered in parallel)."""
+    key = typesafe_key()
     def one(item):
-        r = post("https://api.typesafe.ai/v1/systemone", key, {"model": "jev-latest", "state": item[1][:MAX_CHARS],
-                 "questions": {"q": {"type": "choice", "instructions": q, "criteria": {o: o for o in options}}}})
-        a = r["answers"]["q"]
-        usage["input_tokens"] += r.get("usage", {}).get("input_tokens", 0)
-        return item[0], a.get("choice", ""), a.get("confidence", "")
+        r = post("https://api.typesafe.ai/v1/systemone", key, {"model": "jev-latest", "state": item[2], "questions": questions})
+        usage["input_tokens"] += r.get("usage", {}).get("input_tokens", 0); usage["calls"] += 1
+        usage["model"] = r.get("model", usage.get("model"))
+        return r["answers"]                                # a failed call has already stopped the run: never read as "no"
     with ThreadPoolExecutor(WORKERS) as ex:
         return list(ex.map(one, items))
 
 
-def luna(items, q, options, usage):
+def jev(items, ask_, usage):
+    # a Choice is gated on its chosen option's probability (TypeSafe: confidence adds nothing for a fixed set)
+    pick = lambda a: a["noul"] if a["type"] == "noul" else (a["choice"], a.get("probabilities", {}).get(a["choice"]))
+    return [pick(a["q"]) for a in jev_all(items, {"q": ask_}, usage)]
+
+
+def luna(items, ask_, usage):
     key = os.environ["OPENAI_API_KEY"]
+    noul = ask_["type"] == "noul"
+    qq = {"type": "predicate" if noul else "choice", "name": "q", "instructions": ask_["instructions"]}
+    if not noul:
+        qq["choices"] = [{"value": o, "description": o} for o in ask_["criteria"]]
     def one(item):
-        r = post("https://api.openai.com/v1/decisions", key, {"model": "gpt-6-luna", "input": item[1][:MAX_CHARS],
-                 "questions": [{"type": "choice", "name": "q", "instructions": q,
-                                "choices": [{"value": o, "description": o} for o in options]}]})
-        a = next((a for a in r.get("answers", []) if a.get("name") == "q"), {})
-        usage["input_tokens"] += r.get("usage", {}).get("input_tokens", 0)
-        return item[0], a.get("choice", ""), a.get("confidence", "")
+        r = post("https://api.openai.com/v1/decisions", key, {"model": "gpt-6-luna", "input": json.dumps(item[2]), "questions": [qq]})
+        usage["input_tokens"] += r.get("usage", {}).get("input_tokens", 0); usage["calls"] += 1
+        a = next(a for a in r["answers"] if a.get("name") == "q")
+        return a["probability"] if noul else (a["choice"], next((x["probability"] for x in a.get("probabilities", []) if x.get("value") == a["choice"]), None))
     with ThreadPoolExecutor(WORKERS) as ex:
         return list(ex.map(one, items))
 
@@ -120,7 +156,7 @@ def claude(prompt, system, usage):
 
 
 def numbered(batch):
-    return "\n".join(f"{n}\t{' '.join(text.split())[:MAX_CHARS]}" for n, (_, text) in enumerate(batch, 1))
+    return "\n".join(f"{n}\t{' '.join(it[1].split())[:MAX_CHARS]}" for n, it in enumerate(batch, 1))
 
 
 def by_number(text, size):
@@ -137,7 +173,7 @@ def claude_decide(items, q, options, usage, size, retry=True):
               "Reply with one line per item: the item number, a tab, the option. Nothing else.")
     def run(batch):
         got = by_number(claude(f"Question: {q}\nOptions: {', '.join(options)}\n\nItems:\n{numbered(batch)}", system, usage), len(batch))
-        return [(i, got.get(n, "") if got.get(n, "") in options else "", "") for n, (i, _) in enumerate(batch, 1)]
+        return [(it[0], got.get(n, "") if got.get(n, "") in options else "", "") for n, it in enumerate(batch, 1)]
     batches = [items[k:k + size] for k in range(0, len(items), size)]
     with ThreadPoolExecutor(WORKERS) as ex:
         rows = [r for b in ex.map(run, batches) for r in b]
@@ -149,32 +185,79 @@ def claude_decide(items, q, options, usage, size, retry=True):
 
 
 # ---- decide ------------------------------------------------------------------------------
+def decide_many(inp, opts):
+    try:
+        questions = json.loads(Path(opts["-f"]).expanduser().read_text())
+    except (OSError, ValueError) as e:
+        die(f"-f needs a JSON file of questions: {e}")
+    if not isinstance(questions, dict) or not questions:
+        die('-f: expected {"name": {"type": "noul", "instructions": "..."}, ...}')
+    items = pieces(inp)
+    if not items:
+        die(f"no pieces in {inp}")
+    if not typesafe_key():
+        die("-f asks Jev, and there is no TypeSafe key: set TYPESAFE_API_KEY or add it to the login Keychain")
+    usage = {"input_tokens": 0, "calls": 0}
+    log(f"asking {len(questions)} questions about each of {len(items)} pieces with jev…")
+    t = time.time()
+    got = jev_all(items, questions, usage)
+    header, rows = ["id"], []
+    for name, q in questions.items():
+        header += [name] if q.get("type") == "noul" else [name, f"{name}_p"]
+    for it, ans in zip(items, got):
+        row = [it[0]]
+        for name, q in questions.items():
+            a = ans[name]
+            row += [round(a["noul"], 4)] if a["type"] == "noul" else [a.get("choice"), round(a.get("probabilities", {}).get(a.get("choice"), 0), 4)]
+        rows.append(row)
+    out = out_path(inp, opts, ".decide.csv")
+    write_csv(out, header, rows)
+    for name, q in questions.items():                       # the view: how many clear yeses per yes/no question
+        if q.get("type") == "noul":
+            vals = [a[name]["noul"] for a in got]
+            log(f"{name}: yes {sum(v > YES for v in vals)}  no {sum(v < NO for v in vals)}  unsettled {sum(NO <= v <= YES for v in vals)}")
+    atomic(out.with_suffix(".json"), lambda p: p.write_text(json.dumps(
+        {"questions": questions, "backend": "jev", "pieces": len(items), "seconds": round(time.time() - t, 1), "usage": usage}, indent=2) + "\n"))
+    return out
+
+
 def decide(inp, opts):
-    q, options = opts["-q"], [o.strip() for o in opts["-c"].split(",") if o.strip()]
-    if not q or len(options) < 2:
-        die('needs a question and at least two choices: decide -q "Is this spam?" -c spam,ham input')
+    if opts.get("-f"):
+        return decide_many(inp, opts)
+    q = opts["-q"]
+    options = [o.strip() for o in opts["-c"].split(",") if o.strip()]
+    if not q or len(options) == 1:
+        die('needs a question, and either no choices (yes/no) or two or more: decide -q "Is this spam?" input')
     items = pieces(inp)
     if not items:
         die(f"no pieces in {inp}")
     backend = opts["-m"]
     if backend == "auto":
-        backend = "jev" if os.environ.get("TYPESAFE_API_KEY") else "luna" if os.environ.get("OPENAI_API_KEY") else "claude"
+        backend = "jev" if typesafe_key() else "luna" if os.environ.get("OPENAI_API_KEY") else "claude"
+    if backend == "jev" and not typesafe_key():
+        die("no TypeSafe key: set TYPESAFE_API_KEY, or add it to the login Keychain: security add-generic-password -s TYPESAFE_API_KEY -a \"$USER\" -w")
     usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "calls": 0}
     log(f"deciding {len(items)} pieces with {backend}…")
     t = time.time()
-    if backend == "jev":
-        rows = jev(items, q, options, usage)
-    elif backend == "luna":
-        rows = luna(items, q, options, usage)
+    ask_ = question(q, options, opts["-y"], opts["-n"])
+    if backend in ("jev", "luna"):
+        got = (jev if backend == "jev" else luna)(items, ask_, usage)
+        if options:
+            header, rows = ["id", "answer", "probability"], [(it[0], a, None if c is None else round(c, 4)) for it, (a, c) in zip(items, got)]
+        else:
+            read = lambda p: "yes" if p > YES else "no" if p < NO else "unsettled"
+            header, rows = ["id", "answer", "probability"], [(it[0], read(p), round(p, 4)) for it, p in zip(items, got)]
     else:
-        rows = claude_decide(items, q, options, usage, int(num(opts, "-b") or 40))
+        rows = claude_decide(items, q, options or ["yes", "no"], usage, int(num(opts, "-b") or 40))
+        header = ["id", "answer", "probability"]
     out = out_path(inp, opts, ".decide.csv")
-    write_csv(out, ["id", "answer", "confidence"], rows)
-    counts = {o: sum(r[1] == o for r in rows) for o in options}
+    write_csv(out, header, rows)
+    kinds = options or ["yes", "no", "unsettled"]
+    counts = {o: sum(r[1] == o for r in rows) for o in kinds}
     blank = sum(not r[1] for r in rows)
-    log("  ".join(f"{o} {n}" for o, n in counts.items()) + (f"  unanswered {blank}" if blank else ""))
+    log("  ".join(f"{o} {n}" for o, n in counts.items() if n or o in options) + (f"  unanswered {blank}" if blank else ""))
     atomic(out.with_suffix(".json"), lambda p: p.write_text(json.dumps(
-        {"question": q, "options": options, "backend": backend, "pieces": len(items), "seconds": round(time.time() - t, 1),
+        {"request_question": ask_, "backend": backend, "pieces": len(items), "seconds": round(time.time() - t, 1),
          "usage": usage, "counts": counts, "unanswered": blank}, indent=2) + "\n"))
     return out
 
@@ -193,7 +276,7 @@ def ask(inp, opts):
               "Reply with one line per item: the item number, a tab, the answer. Nothing else.")
     def run(batch):
         got = by_number(claude(f"Question: {q}\n\nItems:\n{numbered(batch)}", system, usage), len(batch))
-        return [(i, got.get(n, "")) for n, (i, _) in enumerate(batch, 1)]
+        return [(it[0], got.get(n, "")) for n, it in enumerate(batch, 1)]
     log(f"asking about {len(items)} pieces…")
     t = time.time()
     with ThreadPoolExecutor(WORKERS) as ex:
