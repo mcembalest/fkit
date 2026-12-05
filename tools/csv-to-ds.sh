@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# desc: Turn a CSV into a dataset: the target column (default: last) becomes the label; text
-# desc: columns are one-hot encoded; few distinct values = classification, otherwise regression.
+# desc: A CSV as a dataset; the target column (default: last) is the label.
 # input: csv
 # returns: dataset
 # opt:  -t | Target column |

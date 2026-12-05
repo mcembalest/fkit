@@ -39,10 +39,11 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 [hidden] { display: none !important; }
 
 /* the map: type names are the nodes, hairline curves are the tools */
-#map { flex: none; display: block; width: 100%; height: 390px; }
+#map { flex: 1; min-height: 280px; display: block; width: 100%; }
 #map .n text { font: 500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: var(--ink); cursor: pointer; }
 #map .n .hit { fill: transparent; cursor: pointer; }
-#map .n.src text { font-style: italic; font-weight: 400; fill: var(--ink-2); }
+#map .n.src circle { fill: var(--page); stroke: var(--ink-2); stroke-width: 1.5; }
+#map .n.src.start circle { stroke: var(--accent); }
 #map .n .rule { stroke: var(--accent); stroke-width: 2; stroke-linecap: round; opacity: 0; }
 #map .n.start .rule { opacity: 1; }
 #map .n.goal text { fill: var(--accent); }
@@ -58,8 +59,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #map .dim { opacity: .16; }
 #map .n, #map .e { transition: opacity .12s; }
 
-#panel { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--grid); padding: 6px 8px 8px; }
-h4 { margin: 6px 8px 4px; font-size: 11px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: .04em; }
+#panel { flex: none; max-height: 46%; overflow-y: auto; border-top: 1px solid var(--grid); padding: 6px 8px 8px; }
+#panel:empty { display: none; }
 .hint { color: var(--ink-3); font-size: 12px; padding: 6px 8px; }
 .item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 12px; align-items: baseline; padding: 6px 10px; border-radius: 8px; }
 .item.on { background: var(--sel); }
@@ -106,8 +107,6 @@ pre.text { margin: 0; max-height: 240px; overflow: auto; font: 12px/1.45 ui-mono
 .sdot.run { animation: pulse 1s infinite; } .sdot.ok { background: var(--good); } .sdot.err { background: var(--crit); }
 .result-path { font: 12px ui-monospace, SFMono-Regular, monospace; word-break: break-all; margin-bottom: 8px; -webkit-user-select: text; user-select: text; }
 .preview { display: block; max-width: 100%; max-height: 200px; border-radius: 6px; margin: 4px 0 10px; box-shadow: 0 0 0 1px var(--ring); }
-footer { display: flex; gap: 14px; padding: 6px 14px; border-top: 1px solid var(--grid); color: var(--ink-3); font-size: 11px; }
-footer span { display: inline-flex; gap: 4px; align-items: center; }
 </style>
 </head>
 <body>
@@ -115,14 +114,12 @@ footer span { display: inline-flex; gap: 4px; align-items: center; }
   <div class="search">
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5" stroke-linecap="round"/></svg>
     <input id="q" placeholder="Find a tool, or drop a file" autocomplete="off" spellcheck="false">
-    <kbd>⌥⌘K</kbd>
   </div>
 </header>
 <main>
   <section id="mapview"><svg id="map"></svg><div id="panel"></div></section>
   <section id="toolview" hidden></section>
 </main>
-<footer id="foot"></footer>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -146,7 +143,7 @@ function fits(have, want) {
   const base = have.split("/")[0];
   return want === "file" && base !== "folder" && base !== "text";
 }
-const VALUE = "a value";                       // what text-input tools take: something you type
+const VALUE = "value";                         // where text-input tools start: something typed, drawn as an open dot
 const inNode = t => t.input.split("/")[0] === "text" ? VALUE : t.input;
 
 // ---- state ------------------------------------------------------------------------------
@@ -206,10 +203,13 @@ function route(from, to) {
 const pick = e => [...e.tools].sort((a, b) => (uses()[b.name] || 0) - (uses()[a.name] || 0))[0];
 
 // ---- drawing ----------------------------------------------------------------------------
+const NODE_FONT = "500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace", EDGE_FONT = "10.5px -apple-system, BlinkMacSystemFont, sans-serif";
+const ctx2d = document.createElement("canvas").getContext("2d");
+const measure = (s, font) => { ctx2d.font = font; return ctx2d.measureText(s).width; };
 let P = {};                                                  // node -> {x, y, w}
 function draw() {
   const svg = $("#map"); svg.innerHTML = "";
-  const W = svg.clientWidth || 800, H = svg.clientHeight || 390, padY = 34;
+  const W = svg.clientWidth || 800, H = svg.clientHeight || 390, padY = 30;
   const nc = G.cols.length;
   P = {};
   // rows: each type takes the free row nearest the types it connects to, avoiding rows that
@@ -235,21 +235,24 @@ function draw() {
       }
     }
   }
-  const half = c => Math.max(...c.map(n => n.length * 3.8 + 1)) + 10;   // the end columns' names fit inside
-  const xl = half(G.cols[0]), xr = W - half(G.cols[nc - 1]);
-  G.cols.forEach((col, r) => col.forEach(n => {
-    P[n] = { x: nc > 1 ? xl + r * (xr - xl) / (nc - 1) : W / 2, y: rowY(row[n]), w: n.length * 7.6 + 2 };
-  }));
+  // columns are spaced by what must fit between them: the names of the tools on the shortest roads
+  const nw = n => n === VALUE ? 0 : measure(n, NODE_FONT), half = c => Math.max(...c.map(nw)) / 2 + 10;
+  const need = G.cols.slice(1).map((c, i) => Math.max(60, ...G.edges.filter(e => colOf[e.s] === i && colOf[e.d] === i + 1)
+    .map(e => nw(e.s) / 2 + Math.max(...e.tools.map(t => measure(t.name, EDGE_FONT))) + nw(e.d) / 2 + 22)));
+  const xl = half(G.cols[0]), xr = W - half(G.cols[nc - 1]), k = (xr - xl) / (need.reduce((a, b) => a + b, 0) || 1);
+  const xs = [xl]; need.forEach(g => xs.push(xs.at(-1) + g * k));
+  G.cols.forEach((col, r) => col.forEach(n => { P[n] = { x: nc > 1 ? xs[r] : W / 2, y: rowY(row[n]), w: nw(n) }; }));
+  if (P[VALUE]) P[VALUE] = { ...P[VALUE], x: 14, w: 0 };
   const u = uses(), wt = e => 1.1 + Math.min(2.4, Math.log2(1 + e.tools.reduce((a, t) => a + (u[t.name] || 0), 0)) * .7);
   // labels go at the first spot along their road that overlaps no type and no other label
   const boxes = G.nodes.map(n => ({ x0: P[n].x - P[n].w / 2 - 4, x1: P[n].x + P[n].w / 2 + 4, y0: P[n].y - 10, y1: P[n].y + 10 }));
   const free = b => !boxes.some(o => b.x0 < o.x1 && o.x0 < b.x1 && b.y0 < o.y1 && o.y0 < b.y1);
   const bez = (c, t) => { const m = 1 - t; return [0, 1].map(k => m * m * m * c[0][k] + 3 * m * m * t * c[1][k] + 3 * m * t * t * c[2][k] + t * t * t * c[3][k]); };
   const names = (g, e, c, ts) => {
-    const n = e.tools.length, w = Math.max(...e.tools.map(t => t.name.length)) * 6.3 + 12, h = n * 12;
+    const n = e.tools.length, w = Math.max(...e.tools.map(t => measure(t.name, EDGE_FONT))) + 8, h = n * 12;
     let at = bez(c, ts[0]), placed = false;
-    for (const below of [0, 1]) {                            // above the road, else hanging below it
-      for (const t of ts) { const [x, y0] = bez(c, t), y = below ? y0 + h + 6 : y0, b = { x0: x - w / 2, x1: x + w / 2, y0: y - h - 2, y1: y - 1 }; if (free(b)) { at = [x, y]; boxes.push(b); placed = true; break; } }
+    for (const dy of [0, h + 6, -10, h + 16]) {               // on the road, hanging under it, then lifted clear of names
+      for (const t of ts) { const [x, y0] = bez(c, t), y = y0 + dy, b = { x0: x - w / 2, x1: x + w / 2, y0: y - h - 2, y1: y - 1 }; if (free(b)) { at = [x, y]; boxes.push(b); placed = true; break; } }
       if (placed) break;
     }
     if (!placed) boxes.push({ x0: at[0] - w / 2, x1: at[0] + w / 2, y0: at[1] - h - 2, y1: at[1] - 1 });
@@ -292,8 +295,11 @@ function draw() {
   for (const n of G.nodes) {
     const p = P[n], g = el("g", { class: "n" + (n === VALUE ? " src" : ""), "data-n": n }, svg);
     el("rect", { class: "hit", x: p.x - p.w / 2 - 6, y: p.y - 12, width: p.w + 12, height: 24 }, g);
-    el("text", { x: p.x, y: p.y + 4, "text-anchor": "middle" }, g).textContent = n;
-    el("line", { class: "rule", x1: p.x - p.w / 2, x2: p.x + p.w / 2, y1: p.y + 9, y2: p.y + 9 }, g);
+    if (n === VALUE) el("circle", { cx: p.x, cy: p.y, r: 4 }, g);
+    else {
+      el("text", { x: p.x, y: p.y + 4, "text-anchor": "middle" }, g).textContent = n;
+      el("line", { class: "rule", x1: p.x - p.w / 2, x2: p.x + p.w / 2, y1: p.y + 9, y2: p.y + 9 }, g);
+    }
     g.addEventListener("mouseenter", () => { hover = n; light(); });
     g.addEventListener("mouseleave", () => { hover = null; light(); });
     g.addEventListener("click", () => clickNode(n));
@@ -343,7 +349,7 @@ function score(t, q) {
 }
 const hl = (name, q) => { const i = q ? name.toLowerCase().indexOf(q) : -1;
   return i < 0 ? esc(name) : esc(name.slice(0, i)) + "<mark>" + esc(name.slice(i, i + q.length)) + "</mark>" + esc(name.slice(i + q.length)); };
-const sig = t => `${inNode(t)} → ${t.returns}`;
+const sig = t => `${t.input} → ${t.returns}`;
 const viaHTML = path => path.map(e => `<b>${esc(pick(e).name)}</b>`).join(" → ");
 
 function panel() {
@@ -353,24 +359,22 @@ function panel() {
   if (q) {
     const hits = tools.map(t => [score(t, q), t]).filter(([s]) => s > 0).sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name));
     html = hits.map(([, t]) => item(`<span class="name">${hl(t.name, q)}</span><span class="type">${esc(sig(t))}</span><span class="desc">${esc(t.desc)}</span>`, () => openTool(t))).join("")
-      || `<div class="hint">No tool matches “${esc(q)}”.</div>`;
+      || `<div class="hint">No match</div>`;
   } else if (start && goal) {
     const path = route(start, goal);
-    html = `<div class="pipe">${start === VALUE || !subject ? `<input type="text" id="pin" style="width:170px" placeholder="${start === VALUE ? "a value" : "a " + esc(start) + " path"}" value="${esc(subject ? home(subject.path) : savedOpts(pick(path[0]).name).__input ?? "")}">` : `<span class="type">${esc(subject.path.split("/").pop())}</span>`}
+    html = `<div class="pipe">${start === VALUE || !subject ? `<input type="text" id="pin" style="width:170px" placeholder="${start === VALUE ? "" : esc(start)}" value="${esc(subject ? home(subject.path) : savedOpts(pick(path[0]).name).__input ?? "")}">` : `<span class="type">${esc(subject.path.split("/").pop())}</span>`}
       ${path.map((e, i) => `<span class="arrow-t">→</span><span class="step" data-i="${i}"><b><span class="dot"></span>${esc(pick(e).name)}</b><span class="type">${esc(e.d)}</span></span>`).join("")}
       <span class="grow"></span><button class="btn primary" id="go">Run ${path.length > 1 ? "all " : ""}<kbd style="color:inherit;border-color:rgba(255,255,255,.4)">⌘↵</kbd></button></div><div id="pout"></div>`;
   } else if (start) {
     const dests = Object.keys(reach(start)).filter(n => n !== start)
       .map(n => [n, route(start, n)]).sort((a, b) => a[1].length - b[1].length || a[0].localeCompare(b[0]));
     const loops = G.loops.filter(e => e.s === start).flatMap(e => e.tools);
-    html = `<h4>From ${esc(subject ? subject.path.split("/").pop() : start)}</h4>`
-      + dests.map(([n, p]) => item(`<span class="name mono" style="font-weight:500">${esc(n)}</span><span class="via">${viaHTML(p)}</span>`, () => { goal = n; light(); panel(); })).join("")
+    html = dests.map(([n, p]) => item(`<span class="name mono" style="font-weight:500">${esc(n)}</span><span class="via">${viaHTML(p)}</span>`, () => { goal = n; light(); panel(); })).join("")
       + loops.map(t => item(`<span class="name mono" style="font-weight:500">${esc(start)}</span><span class="via">refine with <b>${esc(t.name)}</b></span>`, () => openTool(t, subject?.path))).join("");
-    if (!dests.length && !loops.length) html += `<div class="hint">Nothing leads on from ${esc(start)} yet. <span class="mono">fk new</span> makes a tool that does.</div>`;
+    if (!dests.length && !loops.length) html = `<div class="hint">Nothing takes ${esc(start)} yet.</div>`;
   } else {
     const rec = recent().map(r => [r, tools.find(t => t.name === r.tool)]).filter(([, t]) => t);
-    html = rec.length ? `<h4>Recent</h4>` + rec.map(([r, t]) => item(`<span class="name">${esc(t.name)}</span><span class="type">${esc(sig(t))}</span><span class="desc">${esc(r.input ? home(r.input) : t.desc)}</span>`, () => openTool(t, r.input, r.opts))).join("") : "";
-    html += `<div class="hint">${tools.length} tools between ${G.nodes.length} types. Hover a type to see where it leads, click two to get a route, or drop a file.</div>`;
+    html = rec.slice(0, 4).map(([r, t]) => item(`<span class="name">${esc(t.name)}</span><span class="type">${esc(r.input ? home(r.input) : "")}</span>`, () => openTool(t, r.input, r.opts))).join("");
   }
   box.innerHTML = html;
   sel = Math.min(sel, Math.max(rows.length - 1, 0));
@@ -380,7 +384,6 @@ function panel() {
   });
   $("#go")?.addEventListener("click", runRoute);
   box.querySelectorAll(".step").forEach(s => s.onclick = () => openTool(pick(route(start, goal)[+s.dataset.i])));
-  hints();
 }
 function mark() { document.querySelectorAll("#panel .item").forEach(e => e.classList.toggle("on", +e.dataset.i === sel)); document.querySelector("#panel .item.on")?.scrollIntoView({ block: "nearest" }); }
 
@@ -458,8 +461,8 @@ function openTool(t, input, opts) {
     <div class="tool-head"><button class="back" title="Back (esc)">‹</button><h2>${esc(t.name)}</h2><span class="type">${esc(sig(t))}</span></div>
     <div class="tool-desc">${esc(t.desc)}</div>
     <div class="card"><form id="f">
-      <label>${isText ? "Value" : esc(t.input)}
-        <span class="with-pick"><input type="text" id="in" value="${esc(input ? home(input) : isText ? saved.__input ?? "" : "")}" placeholder="${isText ? "e.g. 24h" : "a path, or drop a file"}">
+      <label>${isText ? "Input" : esc(t.input)}
+        <span class="with-pick"><input type="text" id="in" value="${esc(input ? home(input) : isText ? saved.__input ?? "" : "")}" placeholder="${isText ? "" : "path, or drop a file"}">
         ${isText ? "" : `<button type="button" class="btn" id="pick">Choose…</button>`}</span></label>
       ${t.opts.map(o => o.choices ? `<label>${esc(o.label)}<span class="seg" data-flag="${o.flag}">${o.choices.map(c => `<button type="button" class="${(saved[o.flag] ?? o.default) === c ? "on" : ""}">${esc(c)}</button>`).join("")}</span></label>`
         : `<label>${esc(o.label)}<input type="text" data-flag="${o.flag}" value="${esc(saved[o.flag] ?? o.default ?? "")}"></label>`).join("")}
@@ -471,7 +474,6 @@ function openTool(t, input, opts) {
   $("#pick")?.addEventListener("click", async () => { const { path } = await (await post("/api/pick", { kind: t.input.split("/")[0], near: $("#in").value })).json(); if (path) $("#in").value = home(path); });
   $("#f").onsubmit = e => { e.preventDefault(); runTool(); };
   (input || isText ? $("#run") : $("#in")).focus();
-  hints();
 }
 async function runTool() {
   if (running) return;
@@ -492,11 +494,6 @@ async function runTool() {
 
 // ---- navigation, keys, drops ------------------------------------------------------------
 function showMap() { view = "map"; $("#toolview").hidden = true; $("#mapview").hidden = false; draw(); panel(); }
-function hints() {
-  $("#foot").innerHTML = view === "tool" ? "<span><kbd>⌘↵</kbd> run</span><span><kbd>esc</kbd> back</span>"
-    : start && goal ? "<span><kbd>⌘↵</kbd> run the route</span><span><kbd>esc</kbd> clear</span>"
-    : "<span>hover a type</span><span>click two types for a route</span><span><kbd>↑↓</kbd><kbd>↵</kbd> lists</span><span><kbd>esc</kbd> back</span>";
-}
 function back() {
   if (running) return running.abort();
   if (view === "tool") return showMap();
@@ -514,7 +511,7 @@ async function setSubject(path) {
   start = cands.sort((a, b) => (b === type) - (a === type) || outs(b) - outs(a))[0] || null;
   subject = start ? { path: k.path, type } : null; goal = null;
   $("#q").value = ""; showMap();
-  if (!start) $("#panel").innerHTML = `<div class="hint">Nothing in fkit takes ${/^[aeiou]/.test(type) ? "an" : "a"} ${esc(type)} yet. <span class="mono">fk new</span> makes a tool that does.</div>`;
+  if (!start) $("#panel").innerHTML = `<div class="hint">Nothing takes ${esc(type)} yet.</div>`;
 }
 
 $("#q").addEventListener("input", () => { sel = 0; if (view !== "map") showMap(); light(); panel(); });

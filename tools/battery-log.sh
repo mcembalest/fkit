@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# desc: Battery charge over a window (24h, 7d, today) from the macOS power log, with drain per hour on battery.
+# desc: Battery charge over a window (24h, 7d, today), with drain per hour.
 # input: text
 # returns: csv
 # file:  -o | Save to

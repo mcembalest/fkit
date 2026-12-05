@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# desc: Train a model on a dataset. linear = logistic/ridge regression; knn; forest = random forest;
-# desc: mlp and cnn are small PyTorch nets (Apple GPU when available; cnn needs images).
+# desc: A model trained on a dataset: linear, knn, forest, or small PyTorch mlp and cnn.
 # input: dataset
 # returns: model
 # opt:  -a | Algorithm | linear | linear,knn,forest,mlp,cnn

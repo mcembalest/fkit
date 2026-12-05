@@ -1,6 +1,6 @@
 // app: FKit
-// FKit: a menu bar palette over fkit's tools, shown as the word "fkit" (a dot while a tool runs). Click the icon or press ⌥⌘K to search and run tools;
-// drop a file on the icon to see the tools that take it. Runs fkit's GUI server (server.ts) for the palette.
+// FKit: the word "fkit" in the menu bar (a dot while a tool runs). Click or ⌥⌘K for the map of tools (palette.html,
+// served by server.ts); drop a file on the word to see where it can go.
 import AppKit
 import Carbon.HIToolbox
 import WebKit

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# desc: Plot a CSV: histograms of every numeric column, or one chart of the columns you name.
+# desc: Histograms of every numeric column, or one chart of the columns you name.
 # input: csv
 # returns: image
 # opt:  -k | Kind | hist | hist,scatter,line,bar

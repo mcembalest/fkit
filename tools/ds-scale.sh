@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# desc: Scale every feature, with statistics from the training split only.
+# desc: Every feature scaled with statistics from the training split.
 # input: dataset
 # returns: dataset
 # opt:  -m | Method | standard | standard,minmax

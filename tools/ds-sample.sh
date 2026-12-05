@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# desc: Random subset of a dataset (for quick experiments). 0 keeps a whole split.
+# desc: A random subset of a dataset; 0 keeps a whole split.
 # input: dataset
 # returns: dataset
 # opt:  -n | Train size | 1000

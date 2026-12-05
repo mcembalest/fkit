@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# desc: Collect every *.metrics.json under a folder into one ranked table (leaderboard.csv).
+# desc: Every *.metrics.json under a folder, ranked in one table.
 # input: folder
 # returns: csv
 # file:  -o | Save to

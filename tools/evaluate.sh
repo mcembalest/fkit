@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# desc: Score a model on the test split of the dataset it was trained on (or another, -d).
+# desc: A model's score on the test split it was trained for (or another, -d).
 # input: model
 # returns: json/metrics
 # file:  -d | Other dataset

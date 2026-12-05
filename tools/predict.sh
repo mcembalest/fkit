@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# desc: A model's predictions on a test split, one row per example, as CSV.
+# desc: A model's predictions on its test split, one row per example.
 # input: model
 # returns: csv
 # file:  -d | Other dataset
