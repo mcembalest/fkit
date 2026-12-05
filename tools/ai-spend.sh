@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# desc: What Claude Code cost over a window (24h, 7d, today), at API list prices, from its local transcripts.
+# desc: What Claude Code on this Mac would cost at API list prices over a window (24h, 7d, today), from its
+# desc: local transcripts. Excludes claude.ai, other machines and direct API use; not your bill.
 # input: text
 # returns: csv
 # opt:  -b | By | project | project,model,day,hour,session
