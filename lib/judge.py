@@ -106,9 +106,9 @@ def jev_all(items, questions, usage, per=1):
     """Every question about every piece, as {name: answer} per piece.
 
     per=1: one request per piece, its state in named fields, every question asked together.
-    per>1: one request per `per` pieces. Each question is asked once per piece, with the piece
-    in the question's instructions ({"question": ..., "piece": ...}, keys "<name>__<n>"), the way
-    TypeSafe checks many records in one request. Answers are independent either way."""
+    per>1: one request per `per` pieces, each a named field of the state (piece_0, piece_1, …),
+    and each question asked once per piece ("About piece_3: …", key "<name>__3"). Putting the
+    piece in the question instead cost about 0.1 F1 on Banking77; this layout kept F1 within 0.03."""
     key = typesafe_key()
     def send(state, qs):
         r = post("https://api.typesafe.ai/v1/systemone", key, {"model": "jev-latest", "state": state, "questions": qs})
@@ -119,10 +119,10 @@ def jev_all(items, questions, usage, per=1):
         with ThreadPoolExecutor(WORKERS) as ex:
             return list(ex.map(lambda item: send(item[2], questions), items))
     groups = [items[i:i + per] for i in range(0, len(items), per)]
-    state = "Each question is about the piece of text in its instructions; answer it about that piece alone."
     def one(group):
-        qs = {f"{name}__{n}": {**q, "instructions": {"question": q["instructions"], "piece": it[2]}}
-              for n, it in enumerate(group) for name, q in questions.items()}
+        state = {f"piece_{n}": it[2]["text"] if list(it[2]) == ["text"] else it[2] for n, it in enumerate(group)}
+        qs = {f"{name}__{n}": {**q, "instructions": f"About piece_{n}: {q['instructions']}"}
+              for n in range(len(group)) for name, q in questions.items()}
         a = send(state, qs)
         return [{name: a[f"{name}__{n}"] for name in questions} for n in range(len(group))]
     with ThreadPoolExecutor(WORKERS) as ex:
