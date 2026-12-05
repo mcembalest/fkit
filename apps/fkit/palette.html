@@ -42,8 +42,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #map { flex: 1; min-height: 280px; display: block; width: 100%; }
 #map .n text { font: 500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: var(--ink); cursor: pointer; }
 #map .n .hit { fill: transparent; cursor: pointer; }
-#map .n.src circle { fill: var(--page); stroke: var(--ink-2); stroke-width: 1.5; }
-#map .n.src.start circle { stroke: var(--accent); }
+#map .n.src text { font: 12px -apple-system, BlinkMacSystemFont, sans-serif; fill: var(--ink-2); }
 #map .n .rule { stroke: var(--accent); stroke-width: 2; stroke-linecap: round; opacity: 0; }
 #map .n.start .rule { opacity: 1; }
 #map .n.goal text { fill: var(--accent); }
@@ -143,8 +142,9 @@ function fits(have, want) {
   const base = have.split("/")[0];
   return want === "file" && base !== "folder" && base !== "text";
 }
-const VALUE = "value";                         // where text-input tools start: something typed, drawn as an open dot
-const inNode = t => t.input.split("/")[0] === "text" ? VALUE : t.input;
+// a tool that reads the world starts at its source ("@pmset"); the text it takes is a parameter
+const inNode = t => t.from ? "@" + t.from : t.input;
+const isSrc = n => n.startsWith("@"), label = n => isSrc(n) ? n.slice(1) : n;
 
 // ---- state ------------------------------------------------------------------------------
 let tools = [], G = null, view = "map", current = null, running = null;
@@ -170,14 +170,14 @@ function build() {
   // drop back edges (depth-first from the sources) so columns can follow the flow
   const indeg = Object.fromEntries([...nodes].map(n => [n, 0]));
   for (const e of edges) indeg[e.d]++;
-  const roots = [...nodes].sort((a, b) => (a === VALUE ? -1 : b === VALUE ? 1 : indeg[a] - indeg[b] || a.localeCompare(b)));
+  const roots = [...nodes].sort((a, b) => (isSrc(b) - isSrc(a) || indeg[a] - indeg[b] || a.localeCompare(b)));
   const state = {}, order = [];
   const dfs = n => { state[n] = 1; for (const e of out[n]) { if (state[e.d] === 1) e.back = true; else if (!state[e.d]) dfs(e.d); } state[n] = 2; order.push(n); };
   for (const r of roots) if (!state[r]) dfs(r);
   const rank = Object.fromEntries([...nodes].map(n => [n, 0]));
   for (const n of order.reverse()) for (const e of out[n]) if (!e.back) rank[e.d] = Math.max(rank[e.d], rank[n] + 1);
   const last = Math.max(...Object.values(rank));            // results (types nothing takes) line up on the right
-  for (const n of nodes) if (n !== VALUE && !out[n].length) rank[n] = last;
+  for (const n of nodes) if (!isSrc(n) && !out[n].length) rank[n] = last;
   const cols = [];
   for (const n of nodes) (cols[rank[n]] ??= []).push(n);
   cols.forEach(c => c.sort());
@@ -203,7 +203,7 @@ function route(from, to) {
 const pick = e => [...e.tools].sort((a, b) => (uses()[b.name] || 0) - (uses()[a.name] || 0))[0];
 
 // ---- drawing ----------------------------------------------------------------------------
-const NODE_FONT = "500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace", EDGE_FONT = "10.5px -apple-system, BlinkMacSystemFont, sans-serif";
+const NODE_FONT = "500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace", SRC_FONT = "12px -apple-system, BlinkMacSystemFont, sans-serif", EDGE_FONT = "10.5px -apple-system, BlinkMacSystemFont, sans-serif";
 const ctx2d = document.createElement("canvas").getContext("2d");
 const measure = (s, font) => { ctx2d.font = font; return ctx2d.measureText(s).width; };
 let P = {};                                                  // node -> {x, y, w}
@@ -233,16 +233,18 @@ function draw() {
         for (let r = 0; r < R; r++) { if (used.has(r)) continue; const c = Math.abs(r - want(n)) + 2.5 * (passed[r] || 0); if (c < bc) { bc = c; best = r; } }
         row[n] = best; used.add(best);
       }
+      // keep the rows taken, but in the order the types want them, so their roads don't cross
+      const rs = col.map(n => row[n]).sort((x, y) => x - y);
+      [...col].sort((x, y) => want(x) - want(y) || x.localeCompare(y)).forEach((n, i) => row[n] = rs[i]);
     }
   }
   // columns are spaced by what must fit between them: the names of the tools on the shortest roads
-  const nw = n => n === VALUE ? 0 : measure(n, NODE_FONT), half = c => Math.max(...c.map(nw)) / 2 + 10;
+  const nw = n => measure(label(n), isSrc(n) ? SRC_FONT : NODE_FONT), half = c => Math.max(...c.map(nw)) / 2 + 10;
   const need = G.cols.slice(1).map((c, i) => Math.max(60, ...G.edges.filter(e => colOf[e.s] === i && colOf[e.d] === i + 1)
     .map(e => nw(e.s) / 2 + Math.max(...e.tools.map(t => measure(t.name, EDGE_FONT))) + nw(e.d) / 2 + 22)));
   const xl = half(G.cols[0]), xr = W - half(G.cols[nc - 1]), k = (xr - xl) / (need.reduce((a, b) => a + b, 0) || 1);
   const xs = [xl]; need.forEach(g => xs.push(xs.at(-1) + g * k));
   G.cols.forEach((col, r) => col.forEach(n => { P[n] = { x: nc > 1 ? xs[r] : W / 2, y: rowY(row[n]), w: nw(n) }; }));
-  if (P[VALUE]) P[VALUE] = { ...P[VALUE], x: 14, w: 0 };
   const u = uses(), wt = e => 1.1 + Math.min(2.4, Math.log2(1 + e.tools.reduce((a, t) => a + (u[t.name] || 0), 0)) * .7);
   // labels go at the first spot along their road that overlaps no type and no other label
   const boxes = G.nodes.map(n => ({ x0: P[n].x - P[n].w / 2 - 4, x1: P[n].x + P[n].w / 2 + 4, y0: P[n].y - 10, y1: P[n].y + 10 }));
@@ -264,6 +266,17 @@ function draw() {
   };
   const arrow = (g, x, y, ang) => el("path", { class: "arrow", d: "M0,0 L-6,-3 L-6,3 Z", transform: `translate(${x},${y}) rotate(${ang})` }, g);
   const TS = [.5, .44, .56, .38, .62, .32, .68, .26, .74, .2, .8, .14, .86];
+  for (const e of G.loops) {                                 // refinements: same type in and out
+    const a = P[e.s], g = el("g", { class: "e", "data-s": e.s, "data-d": e.d }, svg), x = a.x;
+    // above the type, or below it when the names would collide there
+    const w = Math.max(...e.tools.map(t => measure(t.name, EDGE_FONT))) + 8, h = e.tools.length * 12;
+    const up = free({ x0: x - w / 2, x1: x + w / 2, y0: a.y - 37 - h, y1: a.y - 12 }), sg = up ? -1 : 1, y = a.y + sg * 11;
+    const c = [[x - 9, y], [x - 30, y + sg * 34], [x + 30, y + sg * 34], [x + 9, y]];
+    el("path", { d: `M${c[0]} C${c[1]} ${c[2]} ${c[3]}`, "stroke-width": wt(e) }, g);
+    arrow(g, x + 9, y - sg, up ? 60 : -60);
+    const ly = up ? y - 24 : y + 38 + h;
+    names(g, e, [[x, ly], [x, ly], [x, ly], [x, ly]], [.5]);
+  }
   let below = 0;
   for (const e of G.edges) {
     const a = P[e.s], b = P[e.d], g = el("g", { class: "e", "data-s": e.s, "data-d": e.d }, svg);
@@ -285,21 +298,11 @@ function draw() {
     arrow(g, ax, ay, ang);
     names(g, e, c, e.back ? [.5, .35, .65] : TS);
   }
-  for (const e of G.loops) {                                 // refinements: same type in and out
-    const a = P[e.s], g = el("g", { class: "e", "data-s": e.s, "data-d": e.d }, svg), x = a.x, y = a.y - 11;
-    const c = [[x - 9, y], [x - 30, y - 34], [x + 30, y - 34], [x + 9, y]];
-    el("path", { d: `M${c[0]} C${c[1]} ${c[2]} ${c[3]}`, "stroke-width": wt(e) }, g);
-    arrow(g, x + 9, y + 1, 60);
-    names(g, e, [[x, y - 24], [x, y - 24], [x, y - 24], [x, y - 24]], [.5]);
-  }
   for (const n of G.nodes) {
-    const p = P[n], g = el("g", { class: "n" + (n === VALUE ? " src" : ""), "data-n": n }, svg);
+    const p = P[n], g = el("g", { class: "n" + (isSrc(n) ? " src" : ""), "data-n": n }, svg);
     el("rect", { class: "hit", x: p.x - p.w / 2 - 6, y: p.y - 12, width: p.w + 12, height: 24 }, g);
-    if (n === VALUE) el("circle", { cx: p.x, cy: p.y, r: 4 }, g);
-    else {
-      el("text", { x: p.x, y: p.y + 4, "text-anchor": "middle" }, g).textContent = n;
-      el("line", { class: "rule", x1: p.x - p.w / 2, x2: p.x + p.w / 2, y1: p.y + 9, y2: p.y + 9 }, g);
-    }
+    el("text", { x: p.x, y: p.y + 4, "text-anchor": "middle" }, g).textContent = label(n);
+    el("line", { class: "rule", x1: p.x - p.w / 2, x2: p.x + p.w / 2, y1: p.y + 9, y2: p.y + 9 }, g);
     g.addEventListener("mouseenter", () => { hover = n; light(); });
     g.addEventListener("mouseleave", () => { hover = null; light(); });
     g.addEventListener("click", () => clickNode(n));
@@ -362,7 +365,7 @@ function panel() {
       || `<div class="hint">No match</div>`;
   } else if (start && goal) {
     const path = route(start, goal);
-    html = `<div class="pipe">${start === VALUE || !subject ? `<input type="text" id="pin" style="width:170px" placeholder="${start === VALUE ? "" : esc(start)}" value="${esc(subject ? home(subject.path) : savedOpts(pick(path[0]).name).__input ?? "")}">` : `<span class="type">${esc(subject.path.split("/").pop())}</span>`}
+    html = `<div class="pipe">${isSrc(start) || !subject ? `<input type="text" id="pin" style="width:170px" placeholder="${isSrc(start) ? "text" : esc(start)}" value="${esc(subject ? home(subject.path) : savedOpts(pick(path[0]).name).__input ?? "")}">` : `<span class="type">${esc(subject.path.split("/").pop())}</span>`}
       ${path.map((e, i) => `<span class="arrow-t">→</span><span class="step" data-i="${i}"><b><span class="dot"></span>${esc(pick(e).name)}</b><span class="type">${esc(e.d)}</span></span>`).join("")}
       <span class="grow"></span><button class="btn primary" id="go">Run ${path.length > 1 ? "all " : ""}<kbd style="color:inherit;border-color:rgba(255,255,255,.4)">⌘↵</kbd></button></div><div id="pout"></div>`;
   } else if (start) {
@@ -506,7 +509,7 @@ async function setSubject(path) {
   const k = await (await post("/api/kind", { path })).json(); if (k.missing) return;
   const type = typeOf(k);
   // stand on the type it fits best: the same type, or one of its refinements
-  const cands = G.nodes.filter(n => n !== VALUE && (n === type || n.split("/")[0] === type.split("/")[0]));
+  const cands = G.nodes.filter(n => !isSrc(n) && (n === type || n.split("/")[0] === type.split("/")[0]));
   const outs = n => G.edges.filter(e => e.s === n).length + G.loops.filter(e => e.s === n).length;
   start = cands.sort((a, b) => (b === type) - (a === type) || outs(b) - outs(a))[0] || null;
   subject = start ? { path: k.path, type } : null; goal = null;

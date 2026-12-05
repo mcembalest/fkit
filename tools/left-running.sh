@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # desc: Processes up longer than a time (6h, 2d) that hold much memory or CPU, or keep the Mac awake.
 # input: text
+# from: ps
 # returns: csv
 # opt:  -m | Min memory (MB) | 1000
 # file:  -o | Save to

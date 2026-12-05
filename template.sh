@@ -9,6 +9,7 @@
 #   opt:  -x | Label | default [| a,b,c]   an option (with choices: a toggle)
 #   flag: -x | Label                       on/off
 #   file: / dir: -x | Label                a path option with a Choose… button
+#   from: source                           where a text-input tool reads (~/.claude, web): its start on the map
 # fk rejects options the header doesn't list. Print "output: <path>" when returning a path.
 # The body can be any language: bash here, `exec "$(dirname "$0")/../lib/<module>.py" "$0" "$@"`, or a binary.
 source "$(dirname "$0")/../lib/fk.sh"
