@@ -1,54 +1,87 @@
-// bun test lib/   (or: fk verify) — fk's own behavior, on real tools (checksum, archive, unarchive).
+// bun test lib/   (or: fk verify) — fk's own behavior, on two small tools made here (FK_TOOLS),
+// so these tests don't depend on which tools the kit holds.
 // Runs fk with /bin/bash, the bash 3.2 that macOS ships, which fk must keep working on.
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const dir = mkdtempSync(join(tmpdir(), "fk-test-"));
-writeFileSync(join(dir, "x.txt"), "hello\n");
+const tools = join(dir, ".tools");
+mkdirSync(tools);
+writeFileSync(join(dir, "x.txt"), "hello\nworld\n");
 mkdirSync(join(dir, "d"));
-writeFileSync(join(dir, "d", "a.txt"), "a\n");
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+function tool(name: string, body: string) {
+  writeFileSync(join(tools, name + ".sh"), body); chmodSync(join(tools, name + ".sh"), 0o755);
+}
+// count: file -> text, with a choice option
+tool("count", `#!/usr/bin/env bash
+# desc: Count lines or bytes of a file.
+# input: file
+# returns: text
+# opt:  -a | Count | lines | lines,bytes
+set -euo pipefail
+a=lines
+while getopts "a:h" o; do case $o in a) a=$OPTARG ;; *) echo "usage: count [-a lines|bytes] file" >&2; exit 1 ;; esac; done
+shift $((OPTIND - 1)); in=\${1:?usage: count [-a lines|bytes] file}
+[ -f "$in" ] || { echo "no such file: $in" >&2; exit 1; }
+if [ "$a" = bytes ]; then wc -c < "$in" | tr -d ' '; else wc -l < "$in" | tr -d ' '; fi
+`);
+// copy: file -> file, refuses to overwrite
+tool("copy", `#!/usr/bin/env bash
+# desc: Copy a file (never over an existing one).
+# input: file
+# returns: file
+# opt:  -o | Output |
+set -euo pipefail
+out=""
+while getopts "o:h" o; do case $o in o) out=$OPTARG ;; *) echo "usage: copy [-o out] file" >&2; exit 1 ;; esac; done
+shift $((OPTIND - 1)); in=\${1:?usage: copy [-o out] file}
+[ -f "$in" ] || { echo "no such file: $in" >&2; exit 1; }
+out=\${out:-$in.copy}
+[ ! -e "$out" ] || { echo "exists: $out" >&2; exit 1; }
+cp "$in" "$out"; echo "output: $out"
+`);
 
 const FK = join(import.meta.dir, "..", "fk");
 function sh(line: string) {
   const p = Bun.spawnSync(["/bin/bash", "-c", `fk() { /bin/bash "$FK" "$@"; }; ${line}`],
-    { cwd: dir, env: { ...process.env, FK }, stdin: "ignore" });
+    { cwd: dir, env: { ...process.env, FK, FK_TOOLS: tools }, stdin: "ignore" });
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
 }
-const MD5 = "b1946ac92492d2347c6235b4d2611184";   // md5 of "hello\n"
 
 test("options work before or after the input", () => {
-  expect(sh("fk checksum -a md5 x.txt").out.trim()).toBe(MD5);
-  expect(sh("fk checksum x.txt -a md5").out.trim()).toBe(MD5);
+  expect(sh("fk count -a bytes x.txt").out.trim()).toBe("12");
+  expect(sh("fk count x.txt -a bytes").out.trim()).toBe("12");
 });
 
 test("an unknown option, a missing value or a second input is an error, not ignored", () => {
-  for (const line of ["fk checksum x.txt -z", "fk checksum x.txt -a", "fk checksum x.txt x.txt", "fk archive d -o"])
+  for (const line of ["fk count x.txt -z", "fk count x.txt -a", "fk count x.txt x.txt", "fk copy x.txt -o"])
     expect([line, sh(line).code]).toEqual([line, 1]);
 });
 
 test("no arguments: the tool's usage, not a bash error", () => {
-  const r = sh("fk checksum");
+  const r = sh("fk count");
   expect(r.code).toBe(1);
   expect(r.err).toContain("usage");
 });
 
 test("the wrong kind of input breaks the contract (exit 2)", () => {
-  expect(sh("fk archive x.txt").code).toBe(2);
+  expect(sh("fk copy d").code).toBe(2);
 });
 
 test("piped, a path-returning tool prints only the path; '-' reads it", () => {
-  expect(sh("fk archive d | cat").out).toBe("d.zip\n");
-  const r = sh("fk archive -o p.zip d | fk unarchive - -o e");
-  expect([r.code, r.out]).toEqual([0, "e\n"]);
-  expect(existsSync(join(dir, "e", "d", "a.txt"))).toBe(true);
+  expect(sh("fk copy x.txt | cat").out).toBe("x.txt.copy\n");
+  const r = sh("fk copy -o p.txt x.txt | fk copy - -o e.txt");
+  expect([r.code, r.out]).toEqual([0, "e.txt\n"]);
+  expect(existsSync(join(dir, "e.txt"))).toBe(true);
 });
 
 test("failures propagate through fk and through pipes", () => {
-  expect(sh("fk unarchive p.zip -o e").code).toBe(1);                 // e exists: the tool's own exit code
-  expect(sh("fk unarchive p.zip -o e | cat").out).toBe("");
-  expect(sh("set -o pipefail; fk archive nope | fk unarchive -").code).not.toBe(0);
-  expect(sh("fk checksum - </dev/null").code).toBe(1);                 // '-' with nothing on stdin
+  expect(sh("fk copy p.txt -o e.txt").code).toBe(1);                 // e.txt exists: the tool's own exit code
+  expect(sh("fk copy p.txt -o e.txt | cat").out).toBe("");
+  expect(sh("set -o pipefail; fk copy nope | fk copy -").code).not.toBe(0);
+  expect(sh("fk count - </dev/null").code).toBe(1);                  // '-' with nothing on stdin
 });

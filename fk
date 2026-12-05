@@ -20,7 +20,7 @@ while [ -L "$src" ]; do                       # follow symlinks so fk works from
   case $src in /*) ;; *) src="$dir/$src" ;; esac
 done
 FK_HOME=$(cd "$(dirname "$src")" && pwd)
-TOOLS="$FK_HOME/tools"
+TOOLS="${FK_TOOLS:-$FK_HOME/tools}"   # FK_TOOLS: another tools folder (fk's own tests use one)
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.bun/bin:$PATH"
 
 need_bun() { command -v bun >/dev/null || { echo "bun not found: brew install oven-sh/bun/bun" >&2; exit 1; }; }

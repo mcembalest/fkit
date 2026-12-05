@@ -51,12 +51,8 @@ models    train  dataset -> model             linear knn forest mlp cnn (mlp/cnn
           plot-confusion  json/metrics -> image
           leaderboard  folder -> csv          every *.metrics.json under a folder, ranked
 tables    csv-stats  csv -> text/json         csv-plot  csv -> image
-media     video-frame  video -> image         video-gif  video -> image/gif
-          image-resize image-convert          image -> image
-          frame-shuffle shuffle-render shuffle-report submission-render
+video     frame-shuffle shuffle-render shuffle-report submission-render
           shuffle-score  json/shuffle-run -> text/json   grade a submission: exact, adjacent, Kendall tau
-files     fetch  text -> file                 checksum  file -> text
-          archive  folder -> file/zip         unarchive  file/zip -> folder
 services  forall-bench  text -> text
 machine   ai-spend  text -> csv            Claude Code cost by project, model, day or session (fk ai-spend 7d -b day)
           battery-log  text -> csv         charge over a window, drain per hour, steepest drops
@@ -71,7 +67,7 @@ how its data was prepared.
 ```
 fk dataset-get mnist | fk ds-sample -n 10000 - | fk train -a cnn -e 2 - | fk evaluate - | fk plot-confusion -
 d=$(fk dataset-get california-housing); fk ds-scale "$d" | fk train -a mlp -e 15 - | fk evaluate -
-fk fetch https://…/penguins.csv | fk csv-to-ds -t species - | fk train -a forest - | fk evaluate -
+fk csv-to-ds -t species penguins.csv | fk train -a forest - | fk evaluate -
 fk leaderboard ~/fkit-data
 ```
 
@@ -138,8 +134,8 @@ is a `file`; `text` is data, not a path (`text/json` is text that is JSON).
 ## Checks
 
 - Every run, in the shell or the GUI, checks that its input and each returned path are the declared
-  type (by kind and extension) and exits 2 if not. `fetch -> csv-to-ds` fails `fk check`, since a
-  `file` isn't necessarily a `csv`, but runs when the download really is a `.csv`.
+  type (by kind and extension) and exits 2 if not. `fk check` decides statically: a tool returning
+  a plain `file` doesn't fit one that takes `csv`, though such a run works when the file is a `.csv`.
 - A tool never writes over its own input, and outputs appear atomically (temp file, then rename).
 - Model files are pickles: only load models fk made.
 - `fk verify` (seconds): every tool's header, fk's own behavior on macOS bash 3.2 (options, pipes,
