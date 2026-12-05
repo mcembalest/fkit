@@ -5,7 +5,7 @@
 # ///
 """Invariants of the data functions (run by fk verify): splits never overlap, scaling and PCA learn
 from the training split only, a seed fixes the result, samples have the sizes asked for;
-shuffle-score grades orderings as documented.
+score grades orderings as documented.
 Runs the functions' own functions with CLI arguments, on a small table made here (no downloads)."""
 import atexit, json, shutil, sys, tempfile
 from pathlib import Path
@@ -86,12 +86,12 @@ def test_evaluate_and_predict_agree():
     assert abs(r["accuracy"] - (p.y_true == p.y_pred).mean()) < 1e-3
 
 
-def test_shuffle_score():
+def test_score():
     truth = [3, 0, 4, 1, 2]                       # file i holds original chunk truth[i]
     run = TMP / "run.json"; run.write_text(json.dumps({"permutation": truth}))
     def score(sub):
         (TMP / "sub.json").write_text(json.dumps(sub))
-        return json.loads(data.run(FUNCTIONS / "shuffle-score.sh", ["-p", str(TMP / "sub.json"), str(run)])[1])
+        return json.loads(data.run(FUNCTIONS / "score.sh", ["-p", str(TMP / "sub.json"), str(run)])[1])
     assert score(truth) == {"n": 5, "exact": 1.0, "adjacent": 1.0, "kendall_tau": 1.0}
     assert score([4 - t for t in truth])["kendall_tau"] == -1.0
     shifted = score({"submission": [(t + 1) % 5 for t in truth]})   # right order, wrong start

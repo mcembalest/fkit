@@ -13,7 +13,7 @@ function get(name: string): Fn {
 }
 
 if (cmd === "sig") {
-  const picked = args.length ? args.map(get) : fns;
+  const picked = args.length ? args.map(get) : fns.filter((t) => !t.old);
   const w = Math.max(...picked.map((t) => t.name.length));
   for (const t of picked) console.log(`${t.name.padEnd(w)}  ${t.input} -> ${t.returns || "?"}`);
 } else if (cmd === "check") {

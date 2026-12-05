@@ -453,7 +453,7 @@ def csv_plot(inp, opts):
 
 
 # ---- orderings ----------------------------------------------------------------------------
-def shuffle_score(inp, opts):
+def score(inp, opts):
     from scipy.stats import kendalltau
     if Path(inp).is_dir():                                   # a shuffled folder: its order sits beside it
         inp = str(Path(inp)) + ".json"

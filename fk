@@ -53,6 +53,7 @@ case "${1:-}" in
   ""|list|-h|--help)
     echo "functions:"
     for f in "$FUNCTIONS"/*.sh; do
+      [ -z "$(header old "$f")" ] || continue                 # old names still run, but aren't listed
       printf "  %-18s %s\n" "$(basename "$f" .sh)" "$(header desc "$f")"
     done
     echo; echo "fk <function> [args] | fk sig | fk check a b | fk verify | fk new <name> | fk gui" ;;

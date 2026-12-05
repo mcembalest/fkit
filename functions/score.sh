@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# desc: A proposed order scored against the true one: exact, adjacent pairs, Kendall tau.
+# input: json/shuffle-run|folder/chunks
+# file: -p | Order
+# returns: text/json
+exec "$(dirname "$0")/../lib/data.py" "$0" "$@"

@@ -27,7 +27,7 @@ order     shuffle      video|csv|file|folder/chunks -> same
 tables    csv-stats    csv -> text/json    csv-plot            csv -> image
 machine   ai-spend battery-log left-running  text -> csv
 services  forall-bench text -> text
-video     shuffle-render shuffle-score submission-render shuffle-report   (frame-shuffle: until Dec 9)
+video     render reorder score report
 ```
 
 The forall-bench token comes from `FORALL_API_TOKEN`, the Keychain item `forall-api-token`, or
@@ -49,7 +49,7 @@ When a function needs to handle something new, add the type to its signature ins
 a new function.
 
 Functions never overwrite their input. In a pipe, `-` takes the previous function's result:
-`fk chunk -n 2 clip.mp4 | fk shuffle - | fk shuffle-render -`.
+`fk chunk -n 2 clip.mp4 | fk shuffle - | fk render -`.
 
 ## Menu bar
 

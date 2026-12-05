@@ -202,5 +202,5 @@ def main(json_path):
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("usage: shuffle-render run.json")
+        sys.exit("usage: render run.json")
     main(sys.argv[1])
