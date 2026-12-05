@@ -42,8 +42,9 @@ export async function loadFunctions(): Promise<Fn[]> {
 }
 
 // Types are words, refined with "/": json/metrics is a json, which is a file.
-// "returns: same" gives back the type it was given (see returned()).
-export const returned = (t: Fn, given: string) => (t.returns === "same" ? given : t.returns);
+// "same" in a return type is the type it was given: "same" gives it back, "folder/chunks/same" holds its pieces.
+export const returned = (t: Fn, given: string) =>
+  given.split("|").map((g) => t.returns.split("/").map((p) => (p === "same" ? g : p)).join("/")).join("|");
 // A value of type `have` can be passed where `want` is expected when `want` is `have`
 // or one of its prefixes; `file` takes anything that is a path to a file
 // (not a folder, and not `text`, which is data on stdout rather than a path).

@@ -148,13 +148,14 @@ function fits(have, want) {
 }
 // a function that reads the world starts at its source ("@pmset"); the text it takes is a parameter
 const inNodes = t => t.from ? ["@" + t.from] : t.input.split("|");     // a function may take several types
-const outNode = (t, s) => t.returns === "same" ? s : t.returns;           // "same": gives back what it took
+const outNode = (t, s) => t.returns.split("/").map(p => p === "same" ? s : p).join("/");   // "same" is the type it took
 const pickKind = t => { const ks = new Set(t.input.split("|").map(x => x.split("/")[0])); return ks.size === 1 ? [...ks][0] : "file"; };
-// the type a result has: its function's return type, or for "same" the input type its path fits
-const resultType = (t, path) => {
-  if (t.returns !== "same") return t.returns;
-  const k = typeOf({ folder: !/\.[^/]+$/.test(path), ext: (path.match(/\.([^./]+)$/) || [])[1]?.toLowerCase() });
-  return t.input.split("|").find(a => fits(k, a) || (k === "folder" && a.startsWith("folder"))) || k;
+// the type a result has: its function's return type, with "same" read off the input it was given
+const kindOf = p => typeOf({ folder: !/\.[^/]+$/.test(p), ext: (p.match(/\.([^./]+)$/) || [])[1]?.toLowerCase() });
+const resultType = (t, input) => {
+  if (!t.returns.split("/").includes("same")) return t.returns;
+  const k = kindOf(input || ""), a = t.input.split("|").find(a => fits(k, a) || (k === "folder" && a.startsWith("folder"))) || k;
+  return outNode(t, a);
 };
 const isSrc = n => n.startsWith("@"), isHub = n => n.startsWith("#"), label = n => isSrc(n) || isHub(n) ? n.slice(1) : n;
 
@@ -172,16 +173,23 @@ function build() {
   const bundles = new Map(), loops = new Map(), nodes = new Set();
   // a function that takes several types gets roads from the ones the kit makes (or starts from), not from
   // generic catch-alls like file; replaced functions (# old:) stay off the map
-  const made = new Set(fns.flatMap(t => t.returns === "same" ? [] : [t.returns]));
-  const roads = t => { const all = inNodes(t), kept = all.filter(a => made.has(a) || isSrc(a)); return kept.length && all.length > 1 ? kept : all; };
+  const made = new Set(fns.flatMap(t => t.returns.split("/").includes("same") ? [] : [t.returns]));
+  for (const t of fns) if (t.returns !== "same" && t.returns.split("/").includes("same"))     // folder/chunks/same: one per input it is given
+    for (const a of t.input.split("|")) if (made.has(a)) made.add(outNode(t, a));
+  // a road from every type the kit makes that is the input type or a refinement of it (file is too broad to count)
+  const roads = t => {
+    if (t.from) return ["@" + t.from];
+    const rs = [...new Set(t.input.split("|").flatMap(a => [...made].filter(h => h === a || (a !== "file" && h.startsWith(a + "/")))))];
+    return rs.length ? rs : t.input.split("|");
+  };
   // a function with several roads is drawn once, as a hub; its roads still count for layout and routes
   // it is laid out like a type ("#chunk"), with spokes in from what it takes and out to what it returns
   const hubs = [], spokes = [], through = [];
   for (const t of fns.filter(t => !t.old && roads(t).length > 1)) {
-    const id = "#" + t.name, ins = roads(t), out = t.returns === "same" ? null : t.returns;
-    hubs.push({ fn: t, id, ins, out }); nodes.add(id);
-    for (const s of ins) { nodes.add(s); spokes.push({ s, d: id, fns: [t], spoke: true, same: !out }); if (out) through.push({ s, d: out, fns: [t], hub: t }); }
-    if (out) { nodes.add(out); spokes.push({ s: id, d: out, fns: [t], spoke: true }); }
+    const id = "#" + t.name, ins = roads(t), same = t.returns === "same", outs = same ? [] : [...new Set(ins.map(s => outNode(t, s)))];
+    hubs.push({ fn: t, id, ins, outs }); nodes.add(id);
+    for (const s of ins) { nodes.add(s); spokes.push({ s, d: id, fns: [t], spoke: true, same }); if (!same) through.push({ s, d: outNode(t, s), fns: [t], hub: t }); }
+    for (const o of outs) { nodes.add(o); spokes.push({ s: id, d: o, fns: [t], spoke: true }); }
   }
   for (const t of fns.filter(t => !t.old && roads(t).length === 1)) for (const s of roads(t)) {
     const d = outNode(t, s); nodes.add(s); nodes.add(d);
@@ -201,7 +209,7 @@ function build() {
   for (const r of roots) if (!state[r]) dfs(r);
   const rank = Object.fromEntries([...nodes].map(n => [n, 0]));
   for (const n of order.reverse()) for (const e of out[n]) if (!e.back) rank[e.d] = Math.max(rank[e.d], rank[n] + 1);
-  for (const h of hubs) if (!h.out) rank[h.id] = Math.round(h.ins.reduce((a, n) => a + rank[n], 0) / h.ins.length);
+  for (const h of hubs) if (!h.outs.length) rank[h.id] = Math.round(h.ins.reduce((a, n) => a + rank[n], 0) / h.ins.length);
   const cols = [];
   for (const n of nodes) (cols[rank[n]] ??= []).push(n);
   cols.forEach(c => c.sort());
@@ -353,7 +361,7 @@ function light() {
     litE = new Set(all.filter(e => path.includes(e) || path.some(pe => pe.hub && pe.hub === e.fns?.[0] && e.spoke && (e.s === pe.s || e.d === pe.d))));
   } else if (hover && isHub(hover)) {
     const h = G.hubs.find(h => h.id === hover);
-    litN = new Set([hover, ...h.ins, ...(h.out ? [h.out] : [])]); litE = new Set(all.filter(e => e.spoke && (e.s === hover || e.d === hover)));
+    litN = new Set([hover, ...h.ins, ...h.outs]); litE = new Set(all.filter(e => e.spoke && (e.s === hover || e.d === hover)));
   } else if (hover || start) {
     litN = new Set(Object.keys(reach(hover || start)));
     for (const h of G.hubs) if (h.ins.some(n => litN.has(n))) litN.add(h.id);
@@ -410,7 +418,7 @@ function panel() {
   } else if (start) {
     const dests = Object.keys(reach(start)).filter(n => n !== start)
       .map(n => [n, route(start, n)]).sort((a, b) => a[1].length - b[1].length || a[0].localeCompare(b[0]));
-    const loops = [...G.loops.filter(e => e.s === start).flatMap(e => e.fns), ...G.hubs.filter(h => !h.out && h.ins.includes(start)).map(h => h.fn)];
+    const loops = [...G.loops.filter(e => e.s === start).flatMap(e => e.fns), ...G.hubs.filter(h => !h.outs.length && h.ins.includes(start)).map(h => h.fn)];
     html = dests.map(([n, p]) => item(`<span class="name mono" style="font-weight:500">${esc(n)}</span><span class="via">${viaHTML(p)}</span>`, () => { goal = n; light(); panel(); })).join("")
       + loops.map(t => item(`<span class="name mono" style="font-weight:500">${esc(start)}</span><span class="via">refine with <b>${esc(t.name)}</b></span>`, () => openFn(t, subject?.path))).join("");
     if (!dests.length && !loops.length) html = `<div class="hint">Nothing takes ${esc(start)} yet.</div>`;
@@ -445,7 +453,7 @@ async function runStep(t, input, opts, flags, onText, signal) {
   native("busy", false);
   text = text.replace(/\n?\[exit \d+\]\s*$/, "");
   if (code === 0) { used(t.name); remember({ fn: t.name, input, opts, at: Date.now() }); }
-  return { code, text, path: [...text.matchAll(/^output: (.+)$/gm)].map(m => m[1].trim()).at(-1) };
+  return { code, text, input, path: [...text.matchAll(/^output: (.+)$/gm)].map(m => m[1].trim()).at(-1) };
 }
 
 async function runRoute() {
@@ -464,6 +472,7 @@ async function runRoute() {
     input = r.path;
   }
   running = null; $("#go").disabled = false;
+  if (r.code === 0 && r.path) r.type = path[path.indexOf(path.find(e => pick(e) === t))]?.d;   // the route says what it made
   result(out, t, r);
 }
 
@@ -472,7 +481,7 @@ function showLog(text) { const l = $("#log"); if (!l) return; l.textContent = ti
 // a result: the file (with a preview), or the text; a file's type becomes the next place to stand
 function result(box, t, r) {
   const ok = r.code === 0, log = tidy(r.text).replace(/^output: .+$/gm, "").trim();
-  const rt = r.path ? resultType(t, r.path) : t.returns;
+  const rt = r.type || (r.path ? resultType(t, r.input) : t.returns);
   const onward = G.edges.some(e => e.s === rt) || G.loops.some(e => e.s === rt);
   let html = `<div class="card"><div class="status"><span class="sdot ${ok ? "ok" : "err"}"></span>${ok ? "Done" : r.code === -1 ? "Stopped" : `${esc(t.name)} failed · exit ${r.code}`}</div>`;
   if (ok && r.path) {

@@ -111,7 +111,7 @@ case "${1:-}" in
       matched=""; IFS='|' read -ra alts <<< "$input"
       for t in "${alts[@]}"; do if is_a "$in" "$t"; then matched=$t; break; fi; done
       [ -n "$matched" ] || contract "input $in is not a $input"
-      if [ "$returns" = same ]; then returns=$matched; fi
+      case $returns in same) returns=$matched ;; */same) returns=${returns%same}$matched ;; esac
     fi
     if [ "${returns%%/*}" = text ]; then                     # data on stdout: nothing to check
       exec "$BASH" "$fn" "$@"

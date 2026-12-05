@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the videos for a frame-shuffle run from its JSON, reusing the existing
+"""Render the videos for a shuffled chunk run from its JSON, reusing the existing
 chunks and permutation (nothing is reshuffled):
 
   <chunks folder>/<video>_shuffled.mp4  chunks in shuffled order, with the source
@@ -117,7 +117,7 @@ def render_clips(files, fps, out, tmp, tag):
     run(cmd + [out])
 
 
-# ---- JSON (keep the frame-shuffle layout: permutation on one line) -----------
+# ---- JSON (the run layout: permutation on one line) ------------------------
 def dump_json(g, path):
     lines = []
     for k, v in g.items():
@@ -197,7 +197,7 @@ def main(json_path):
         dump_json(new, json_path)
     print("shuffled video:", shuffled)
     print("ordered video:", ordered)
-    print("output:", root)
+    print("output:", os.path.join(root, g["chunks_folder"]))   # the run, as the chunks folder it was given
 
 
 if __name__ == "__main__":

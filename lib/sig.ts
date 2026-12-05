@@ -24,7 +24,7 @@ if (cmd === "sig") {
     const a = chain[i], b = chain[i + 1];
     const good = fits(have, b.input);
     ok &&= good;
-    const why = !a.returns ? `${a.name} declares no '# returns:'` : good ? "ok" : `${have} is not a ${b.input}`;
+    const why = !a.returns ? `${a.name} declares no '# returns:'` : good ? "ok" : `${a.name} returns ${a.returns}, ${b.name} takes ${b.input}`;
     console.log(`${a.name} -> ${b.name}: ${why}`);
     // what flows on: a "same" function passes on the part of `have` it takes
     const taken = have.split("|").filter((h) => b.input.split("|").some((w) => fits(h, w))).join("|") || have;

@@ -32,4 +32,5 @@ test("types: a function may take several; returns same gives back what it was gi
   expect(fits("folder/chunks", "video|csv|file")).toBe(false);
   expect(fits("folder/chunks", "folder/chunks|video")).toBe(true);
   expect(returned({ returns: "same" } as any, "csv")).toBe("csv");
+  expect(returned({ returns: "folder/chunks/same" } as any, "video")).toBe("folder/chunks/video");
 });

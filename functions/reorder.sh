@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # desc: Chunks played in a proposed order, with audio to match.
-# input: json/shuffle-run|folder/chunks
+# input: folder/chunks/video|json/shuffle-run
 # file:  -p | Order
 # file:  -o | Output mp4
 # returns: video

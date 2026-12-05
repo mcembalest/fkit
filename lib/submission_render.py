@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render a submission for a frame-shuffle run.
+"""Play a shuffled chunk run in a proposed order.
 
 A submission is a list of predicted original positions, one per shuffled file
 (submission[i] is where shuf_i is placed). The video shows the chunks in that
