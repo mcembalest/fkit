@@ -1,5 +1,5 @@
 // Fn signatures: parsed from the header comments of functions/*.sh (see template.sh).
-// Shared by the GUI server and `fk sig` / `fk check`.
+// Shared by `fk sig` and `fk check`.
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 

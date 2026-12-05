@@ -97,14 +97,6 @@ Functions never overwrite their input. Given no input, a function reads it from 
 `chunk -n 2 clip.mp4 | shuffle | render`. `fk env` links each function into `bin/` (run it again
 after adding a function by hand); `fk <function>` also runs one.
 
-## Menu bar
-
-```
-apps/build.sh fkit     # the map of every function (⌥⌘K); drop a file to see where it can go
-```
-
-`fk gui` opens the same functions in a browser.
-
 ## Add a function
 
 `fk new name` starts one from `template.sh`. For a Python function, the body is one line,

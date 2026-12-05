@@ -6,7 +6,7 @@
 """FKit's data functions: datasets, models, tables and plots.
 
 Called as `data.py <function-script> args...` by functions/*.sh. The function's header comments are its
-CLI spec (the same lines the GUI reads), so a function's interface is written down exactly once.
+CLI spec (the same lines `fk sig` reads), so a function's interface is written down exactly once.
 The function named after the function runs; it takes (input, opts) and returns its result:
 a path (printed as `output: <path>`) or, for functions that return `text`, data on stdout.
 

@@ -6,7 +6,7 @@
 
     python3 progress.py watch FILE PID [TOTAL_BYTES] [LABEL]   # bash: bar for a file another process writes
 
-A terminal gets a coloured bar redrawn ~15 times a second; anything else (the GUI, a log file)
+A terminal gets a coloured bar redrawn ~15 times a second; anything else (a log file)
 gets plain text redrawn twice a second with carriage returns. Unknown totals get a spinner.
 Python 3.9-compatible: macOS's system python3 runs the `watch` form.
 """

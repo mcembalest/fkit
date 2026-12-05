@@ -9,7 +9,6 @@
 #   fk sig [fn]           signatures: name  input -> returns
 #   fk check a b ...        check that a's return fits b's input, and so on
 #   fk new <name>           create a new function from a template
-#   fk gui                  open the GUI
 #
 # Composition is ordinary Unix: when fk's stdout is not a terminal, a function that
 # returns a path prints only that path on stdout (its log goes to stderr), so
@@ -71,11 +70,9 @@ case "${1:-}" in
       [ -z "$(header old "$f")" ] || continue                 # old names still run, but aren't listed
       printf "  %-18s %s\n" "$(basename "$f" .sh)" "$(header desc "$f")"
     done
-    echo; echo "fk <function> [args] | fk sig | fk check a b | fk verify | fk new <name> | fk env | fk gui" ;;
+    echo; echo "fk <function> [args] | fk sig | fk check a b | fk verify | fk new <name> | fk env" ;;
   env)
     link_bin; printf 'export PATH="%s:$PATH"\n' "$BIN" ;;
-  gui)
-    need_bun; exec bun "$FK_HOME/server.ts" ;;
   sig|check)
     need_bun; exec bun "$FK_HOME/lib/sig.ts" "$@" ;;
   verify)   # headers, fk's behavior, the Python functions' tests, every script parses, shellcheck
