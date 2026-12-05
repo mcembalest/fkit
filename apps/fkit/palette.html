@@ -233,7 +233,7 @@ async function run() {
   localStorage.setItem("fk-opts-" + t.name, JSON.stringify({ ...opts, __input: t.input.startsWith("text") ? input : undefined }));
   const out = $("#out"); $("#run").disabled = true;
   out.innerHTML = `<div class="card"><div class="status"><span class="dot run"></span><span id="st">Running ${esc(t.name)}…</span><span class="grow"></span><button class="btn" id="stop">Stop</button></div><pre class="log" id="log"></pre></div>`;
-  const ctl = new AbortController(); running = ctl;
+  const ctl = new AbortController(); running = ctl; native("busy", true);
   $("#stop").onclick = () => ctl.abort();
   let text = "", code = null;
   try {
@@ -244,7 +244,7 @@ async function run() {
     for (;;) { const { value, done } = await rd.read(); if (done) break; text += dec.decode(value, { stream: true }); showLog(text); }
     code = +(text.match(/\[exit (\d+)\]\s*$/) || [])[1];
   } catch (e) { text += "\n" + (e.name === "AbortError" ? "stopped" : e.message); code = -1; }
-  running = null;
+  running = null; native("busy", false);
   remember({ tool: t.name, input, opts, at: Date.now() });
   showResult(t, text.replace(/\n?\[exit \d+\]\s*$/, ""), code);
 }

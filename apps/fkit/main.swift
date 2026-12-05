@@ -1,5 +1,5 @@
 // app: FKit
-// FKit: a menu bar palette over fkit's tools. Click the icon or press ⌥⌘K to search and run tools;
+// FKit: a menu bar palette over fkit's tools, shown as the word "fkit" (a dot while a tool runs). Click the icon or press ⌥⌘K to search and run tools;
 // drop a file on the icon to see the tools that take it. Runs fkit's GUI server (server.ts) for the palette.
 import AppKit
 import Carbon.HIToolbox
@@ -45,7 +45,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavi
     func applicationDidFinishLaunching(_ n: Notification) {
         startServer()
         let cfg = WKWebViewConfiguration()
-        for name in ["copy", "close"] { cfg.userContentController.add(self, name: name) }
+        for name in ["copy", "close", "busy"] { cfg.userContentController.add(self, name: name) }
         web = Web(frame: NSRect(x: 0, y: 0, width: 560, height: 640), configuration: cfg)
         web.setValue(false, forKey: "drawsBackground")
         web.navigationDelegate = self
@@ -57,7 +57,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavi
         popover.behavior = .transient
 
         let b = item.button!
-        b.image = NSImage(systemSymbolName: "function", accessibilityDescription: "FKit")
+        b.image = menuBarImage("fkit")
         let dv = DropView(frame: b.bounds)
         dv.onDrop = { [weak self] in self?.drop($0) }
         dv.onClick = { [weak self] e in self?.click(e) }
@@ -122,6 +122,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavi
         switch m.name {
         case "copy": if let s = m.body as? String { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(s, forType: .string) }
         case "close": popover.performClose(nil)
+        case "busy": item.button?.image = menuBarImage("fkit", dot: (m.body as? Bool) ?? false)   // a tool is running
         default: break
         }
     }

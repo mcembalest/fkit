@@ -6,7 +6,7 @@ dir=${1:?usage: apps/build.sh <app folder>}
 cd "$(dirname "$0")/$dir"; here=$(pwd -P)
 name=$(sed -n 's/^\/\/ app: //p' main.swift); name=${name:?main.swift needs a "// app: Name" line}
 app="$here/$name.app/Contents"; mkdir -p "$app/MacOS"
-swiftc -O main.swift -o "$app/MacOS/$name"
+swiftc -O ../menubar.swift main.swift -o "$app/MacOS/$name"
 cat > "$app/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
