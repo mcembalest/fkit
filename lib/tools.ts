@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 export type Opt = { flag: string; label: string; default: string; choices?: string[]; pick?: "folder" | "file" };
 export type Flag = { flag: string; label: string };
-export type Tool = { name: string; desc: string; input: string; from?: string; returns: string; opts: Opt[]; flags: Flag[] };
+export type Tool = { name: string; desc: string; input: string; from?: string; old?: string; returns: string; opts: Opt[]; flags: Flag[] };
 
 export const TOOLS = join(import.meta.dir, "..", "tools");
 
@@ -16,13 +16,14 @@ export function parseTool(file: string, text: string): Tool {
       if (line.trim()) break;
       continue;
     }
-    const m = line.match(/^#\s*(desc|input|from|returns|opt|flag|dir|file):\s*(.*)$/);
+    const m = line.match(/^#\s*(desc|input|from|old|returns|opt|flag|dir|file):\s*(.*)$/);
     if (!m) continue;
     const rest = m[2].trim();
     const p = rest.split("|").map((s) => s.trim());
     if (m[1] === "desc") t.desc = `${t.desc} ${rest}`.trim();
     else if (m[1] === "input") t.input = rest;
     else if (m[1] === "from") t.from = rest;
+    else if (m[1] === "old") t.old = rest;
     else if (m[1] === "returns") t.returns = rest;
     else if (m[1] === "opt") {
       const choices = (p[3] ?? "").split(",").map((s) => s.trim()).filter(Boolean);

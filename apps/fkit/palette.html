@@ -167,7 +167,11 @@ const savedOpts = n => JSON.parse(localStorage.getItem("fk-opts-" + n) || "{}");
 // ---- the graph: types, tools between them, columns by distance from raw inputs ------------
 function build() {
   const bundles = new Map(), loops = new Map(), nodes = new Set();
-  for (const t of tools) for (const s of inNodes(t)) {
+  // a tool that takes several types gets roads from the ones the kit makes (or starts from), not from
+  // generic catch-alls like file; replaced tools (# old:) stay off the map
+  const made = new Set(tools.flatMap(t => t.returns === "same" ? [] : [t.returns]));
+  const roads = t => { const all = inNodes(t), kept = all.filter(a => made.has(a) || isSrc(a)); return kept.length && all.length > 1 ? kept : all; };
+  for (const t of tools.filter(t => !t.old)) for (const s of roads(t)) {
     const d = outNode(t, s); nodes.add(s); nodes.add(d);
     const m = s === d ? loops : bundles, k = s + "\u0000" + d;
     if (!m.has(k)) m.set(k, { s, d, tools: [] });
@@ -185,8 +189,6 @@ function build() {
   for (const r of roots) if (!state[r]) dfs(r);
   const rank = Object.fromEntries([...nodes].map(n => [n, 0]));
   for (const n of order.reverse()) for (const e of out[n]) if (!e.back) rank[e.d] = Math.max(rank[e.d], rank[n] + 1);
-  const last = Math.max(...Object.values(rank));            // results (types nothing takes) line up on the right
-  for (const n of nodes) if (!isSrc(n) && !out[n].length) rank[n] = last;
   const cols = [];
   for (const n of nodes) (cols[rank[n]] ??= []).push(n);
   cols.forEach(c => c.sort());
