@@ -269,5 +269,184 @@ def left_running(inp, opts):
     return o
 
 
+# ---- activity: what Activity Monitor shows, grouped by app, with history ----------------------
+ACTIVITY = DATA / "machine" / "activity_samples.csv"
+ACT_COLS = ["app", "processes", "cpu_pct", "mem_mb", "energy", "gpu_pct", "disk_read_mbs", "disk_write_mbs",
+            "net_in_kbs", "net_out_kbs", "idle_wakeups", "threads"]
+
+
+def _libs():
+    import ctypes
+    libc, libproc = ctypes.CDLL(None), ctypes.CDLL("/usr/lib/libproc.dylib")
+    resp = libc.responsibility_get_pid_responsible_for_pid
+    resp.restype, resp.argtypes = ctypes.c_int, [ctypes.c_int]
+    class RU(ctypes.Structure):               # the start of rusage_info_v2
+        _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [(n, ctypes.c_uint64) for n in (
+            "user_time system_time pkg_idle_wkups interrupt_wkups pageins wired_size resident_size phys_footprint "
+            "proc_start_abstime proc_exit_abstime child_user_time child_system_time child_pkg_idle_wkups "
+            "child_interrupt_wkups child_pageins child_elapsed_abstime diskio_bytesread diskio_byteswritten").split()]
+    def disk(pid):
+        r = RU()
+        return (r.diskio_bytesread, r.diskio_byteswritten, r.phys_footprint) if libproc.proc_pid_rusage(pid, 2, ctypes.byref(r)) == 0 else None
+    return resp, disk
+
+
+def _gpu():
+    """{pid: accumulated GPU nanoseconds} from the GPU driver's per-client counters."""
+    out = subprocess.run(["ioreg", "-r", "-d", "1", "-w", "0", "-c", "AGXDeviceUserClient"], capture_output=True, text=True).stdout
+    g = {}
+    for blk in out.split("+-o ")[1:]:
+        m = re.search(r'"IOUserClientCreator" = "pid (\d+)', blk)
+        if m:
+            g[int(m[1])] = g.get(int(m[1]), 0) + sum(int(x) for x in re.findall(r'"accumulatedGPUTime"=(\d+)', blk))
+    return g
+
+
+def _mem(v):
+    m = re.fullmatch(r"([\d.]+)([BKMGT])[+-]?", v)
+    return float(m[1]) * {"B": 1 / 2**20, "K": 1 / 1024, "M": 1, "G": 1024, "T": 2**20}[m[2]] if m else 0.0
+
+
+def activity_now():
+    """Two readings 2 s apart: per process CPU, memory, energy, GPU, disk, network, wakeups, threads;
+    grouped by the app responsible for each process (helpers count toward their app)."""
+    import time as _t
+    resp, disk = _libs()
+    ps = {}
+    for l in subprocess.run(["ps", "-Ao", "pid=,ppid=,comm="], capture_output=True, text=True).stdout.splitlines():
+        a = l.split(None, 2)
+        if len(a) == 3:
+            ps[int(a[0])] = a[2].strip()
+    d0, g0, t0 = {p: disk(p) for p in ps}, _gpu(), _t.time()
+    net = subprocess.Popen(["nettop", "-P", "-L", "2", "-s", "2", "-d", "-J", "bytes_in,bytes_out", "-x"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    top = subprocess.run(["top", "-l", "2", "-s", "2", "-n", "2000", "-stats", "pid,cpu,mem,power,idlew,threads"],
+                         capture_output=True, text=True).stdout
+    d1, g1, dt = {p: disk(p) for p in ps}, _gpu(), max(_t.time() - t0, 0.5)
+    nout = net.communicate(timeout=15)[0]
+    second = top[top.rfind("Processes:"):]
+    head, _, body = second.partition("PID")
+    procs = {}
+    for l in body.splitlines()[1:]:
+        f = l.split()
+        if len(f) >= 6 and f[0].isdigit():
+            procs[int(f[0])] = {"cpu": float(f[1]), "mem": _mem(f[2]), "energy": float(f[3]),
+                                "idlew": int(re.sub(r"\D", "", f[4]) or 0), "threads": int(f[5].split("/")[0])}
+    netp = {}
+    for l in nout.strip().split("\n\n")[-1].splitlines() if nout else []:
+        m = re.match(r"(.+)\.(\d+),(\d+),(\d+),", l)
+        if m:
+            netp[int(m[2])] = (int(m[3]) / dt / 1024, int(m[4]) / dt / 1024)   # nettop's -d: bytes since the last reading
+    def app_of(pid):
+        r = resp(pid)
+        path = ps.get(r if r > 0 else pid) or ps.get(pid, "?")
+        m = re.search(r"/([^/]+)\.app/", path)
+        return m[1] if m else Path(path).name
+    apps, rows_p = {}, []
+    for pid, path in ps.items():
+        pr = procs.get(pid, {"cpu": 0, "mem": 0, "energy": 0, "idlew": 0, "threads": 0})
+        a, b = d0.get(pid), d1.get(pid)
+        dr, dw = ((b[0] - a[0]) / dt / 2**20, (b[1] - a[1]) / dt / 2**20) if a and b else (0, 0)
+        mem = b[2] / 2**20 if b else pr["mem"]               # the footprint, as Activity Monitor's Memory column
+        gpu = 100 * (g1.get(pid, 0) - g0.get(pid, 0)) / (dt * 1e9) if pid in g0 else 0
+        ni, no = netp.get(pid, (0, 0))
+        app = app_of(pid)
+        v = [pr["cpu"], mem, pr["energy"], gpu, dr, dw, ni, no, pr["idlew"], pr["threads"]]
+        rows_p.append([app, pid, Path(path).name, *v])
+        A = apps.setdefault(app, [0] * 11)
+        A[0] += 1
+        for i, x in enumerate(v):
+            A[i + 1] += x
+    rnd = [1, 0, 1, 1, 2, 2, 1, 1, 0, 0]
+    rows = [[app, A[0], *(round(x, r) for x, r in zip(A[1:], rnd))] for app, A in apps.items()]
+    rows.sort(key=lambda r: -(r[2] + r[3] / 200 + r[4]))
+    sysinfo = _system(head, rows)
+    procs_out = {}
+    for r in sorted(rows_p, key=lambda r: -(r[3] + r[4] / 200)):
+        lst = procs_out.setdefault(r[0], [])
+        if len(lst) < 12:
+            lst.append([r[1], r[2], *(round(x, k) for x, k in zip(r[3:], rnd))])
+    return rows, sysinfo, procs_out
+
+
+def _system(head, rows):
+    """The whole Mac: CPU split, memory, swap, GPU, disk, network, battery, thermal."""
+    S = {"time": datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z")}
+    if m := re.search(r"CPU usage: ([\d.]+)% user, ([\d.]+)% sys, ([\d.]+)% idle", head):
+        S["cpu_user"], S["cpu_sys"], S["cpu_idle"] = map(float, m.groups())
+    if m := re.search(r"Load Avg: ([\d.]+), ([\d.]+), ([\d.]+)", head):
+        S["load"] = list(map(float, m.groups()))
+    if m := re.search(r"PhysMem: (\S+) used \((\S+) wired, (\S+) compressor\), (\S+) unused", head):
+        S["mem_used_mb"], S["mem_wired_mb"], S["mem_compressed_mb"], S["mem_free_mb"] = (round(_mem(x)) for x in m.groups())
+    sc = lambda *a: subprocess.run(list(a), capture_output=True, text=True).stdout
+    S["mem_total_mb"] = int(sc("sysctl", "-n", "hw.memsize").strip() or 0) // 2**20
+    S["cores"] = int(sc("sysctl", "-n", "hw.ncpu").strip() or 1)
+    if m := re.search(r"used = ([\d.]+)M", sc("sysctl", "-n", "vm.swapusage")):
+        S["swap_mb"] = round(float(m[1]))
+    if m := re.search(r"free percentage: (\d+)%", sc("memory_pressure", "-Q")):
+        S["mem_free_pct"] = int(m[1])
+    if m := re.search(r'"Device Utilization %"=(\d+)', sc("ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator")):
+        S["gpu_pct"] = int(m[1])
+    b = sc("pmset", "-g", "batt")
+    if m := re.search(r"'(AC|Battery) Power'.*?(\d+)%;\s*([^;]+);\s*(\S+ remaining|\(no estimate\)|[^\n]*)", b, re.S):
+        S["power_source"], S["battery_pct"], S["battery_state"], S["battery_left"] = m[1], int(m[2]), m[3].strip(), m[4].strip()
+    t = sc("pmset", "-g", "therm")
+    S["thermal"] = "normal" if "No thermal warning" in t or not t.strip() else re.sub(r"\s+", " ", t.strip())[:80]
+    df = sc("df", "-k", "/System/Volumes/Data").splitlines()
+    if len(df) > 1:
+        f = df[1].split()
+        S["disk_total_gb"], S["disk_free_gb"] = round(int(f[1]) / 2**20), round(int(f[3]) / 2**20)
+    for k, i in (("energy", 4), ("disk_read_mbs", 6), ("disk_write_mbs", 7), ("net_in_kbs", 8), ("net_out_kbs", 9), ("cpu_pct", 2)):
+        S[k] = round(sum(r[i] for r in rows), 1)
+    S["processes"] = sum(r[1] for r in rows)
+    S["threads"] = sum(r[11] for r in rows)
+    S["uptime"] = re.sub(r"^.*up\s+|,\s+\d+ users?.*$", "", sc("uptime").strip())
+    return S
+
+
+def activity(inp, opts):
+    rows, S, procs = activity_now()
+    now = datetime.now().astimezone()
+    t = now.strftime("%Y-%m-%d %H:%M:%S %z")
+    keep = (now - timedelta(days=7)).strftime("%Y-%m-%d")
+    hist_cols = ["time", "app", "cpu_pct", "mem_mb", "energy", "gpu_pct", "disk_mbs", "net_kbs"]
+    new = [[t, "(this Mac)", S.get("cpu_pct", 0), S.get("mem_used_mb", 0), S.get("energy", 0), S.get("gpu_pct", 0),
+            round(S.get("disk_read_mbs", 0) + S.get("disk_write_mbs", 0), 2), round(S.get("net_in_kbs", 0) + S.get("net_out_kbs", 0), 1)]]
+    new += [[t, r[0], r[2], r[3], r[4], r[5], round(r[6] + r[7], 2), round(r[8] + r[9], 1)] for r in rows
+            if r[2] >= 0.5 or r[3] >= 300 or r[6] + r[7] >= 0.1 or r[8] + r[9] >= 5]
+    old = [r for r in csv.reader(open(ACTIVITY))][1:] if ACTIVITY.exists() else []
+    last = datetime.strptime(old[-1][0], "%Y-%m-%d %H:%M:%S %z") if old else None
+    if not last or (now - last).total_seconds() >= 240:     # history keeps one reading per 4 min, however often it runs
+        def w(f):
+            with open(f, "w", newline="") as h:
+                csv.writer(h).writerows([hist_cols, *[r for r in old if r[0] >= keep], *new])
+        ACTIVITY.parent.mkdir(parents=True, exist_ok=True)
+        atomic(ACTIVITY, w)
+    if inp == "now":
+        o = save_csv("activity", opts, rows, ACT_COLS)
+        atomic(o.with_suffix(".json"), lambda f: f.write_text(json.dumps({"system": S, "processes": procs})))
+        log(table([r[:6] for r in rows[:15]], ACT_COLS[:6], "no processes"))
+        log(f"CPU {S.get('cpu_user', 0) + S.get('cpu_sys', 0):.0f}% · memory {S.get('mem_used_mb', 0) / 1024:.0f} of "
+            f"{S.get('mem_total_mb', 0) / 1024:.0f} GB · {S['processes']} processes")
+        return o
+    start = since(inp)                          # a window: each app averaged over the samples in it
+    agg, times = {}, set()
+    for r in csv.DictReader(open(ACTIVITY)):
+        if datetime.strptime(r["time"], "%Y-%m-%d %H:%M:%S %z") >= start:
+            times.add(r["time"])
+            a = agg.setdefault(r["app"], [0.0] * 6 + [0.0])
+            for i, k in enumerate(hist_cols[2:]):
+                a[i] += float(r[k] or 0)
+            a[6] = max(a[6], float(r["mem_mb"] or 0))
+    n = len(times) or 1
+    cols = ["app", "avg_cpu_pct", "avg_mem_mb", "peak_mem_mb", "avg_energy", "avg_gpu_pct", "avg_disk_mbs", "avg_net_kbs"]
+    rows = sorted(([k, round(a[0] / n, 1), round(a[1] / n), round(a[6]), round(a[2] / n, 1), round(a[3] / n, 1),
+                    round(a[4] / n, 2), round(a[5] / n, 1)] for k, a in agg.items()), key=lambda r: (r[0] != "(this Mac)", -r[1]))
+    o = save_csv(f"activity_{inp}", opts, rows, cols)
+    log(table(rows[:15], cols, "no samples yet"))
+    log(f"{len(times)} samples since {start:%Y-%m-%d %H:%M} (each run adds one, so run it on a timer)")
+    return o
+
+
 if __name__ == "__main__":
     cli.main(globals())

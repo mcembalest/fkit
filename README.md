@@ -56,7 +56,7 @@ models    train        dataset -> model    evaluate            model -> json/met
           predict      model -> csv
 order     shuffle      video|csv|file|folder/chunks -> same
           chunk        video|csv|file -> folder/chunks/same
-machine   ai-spend battery-log power-log left-running  text -> csv
+machine   activity ai-spend battery-log power-log left-running  text -> csv
 video     render       folder/chunks/video -> same       reorder  folder/chunks/video -> video
           score        folder/chunks -> text/json
 ```
