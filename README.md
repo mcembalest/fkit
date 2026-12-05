@@ -1,33 +1,38 @@
 # FKit
 
 A wallet of typed functions. Each function takes one input and returns one result, and can be
-written in any language. `fk` runs them from the command line, in pipes, or from a form in the GUI.
+written in any language. After `eval "$(~/fkit/fk env)"`, each one is a command you can pipe.
 
 ## Examples
 
-Compare models. Each dataset keeps the steps that made it, so the ranking shows what scaling did:
+Does a CNN beat a random forest? It depends on how much data it gets:
 
 ```
-d=$(fk dataset-get digits)
-for a in linear knn forest mlp; do fk train -a $a -e 30 "$d" | fk evaluate -; done
-fk ds-scale "$d" | fk train -a knn - | fk evaluate -
-fk leaderboard ~/fkit-data
+d=$(dataset-get fashion-mnist)
+for n in 1000 10000 60000; do for a in forest cnn; do
+  ds-sample -n $n -t 5000 "$d" | train -a $a -e 3 | evaluate
+done; done
+leaderboard
 ```
 ```
-dataset  prep            algo    accuracy  macro_f1  train_s
-digits   scale standard  knn     0.9806    0.9804    0.49
-digits   -               forest  0.9778    0.9779    0.62
-digits   -               knn     0.9778    0.9778    0.5
-digits   -               mlp     0.975     0.975     7.13
-digits   -               linear  0.9583    0.9583    2.3
+dataset        prep                    algo    accuracy  macro_f1  train_s
+fashion-mnist  sample n=60000 t=5000   cnn     0.8964    0.8963    4.35
+fashion-mnist  sample n=60000 t=5000   forest  0.8842    0.8842    5.57
+fashion-mnist  sample n=10000 t=5000   forest  0.8532    0.8500    1.18
+fashion-mnist  sample n=10000 t=5000   cnn     0.8378    0.8284    1.74
+fashion-mnist  sample n=1000 t=5000    forest  0.8172    0.8133    1.56
+fashion-mnist  sample n=1000 t=5000    cnn     0.6886    0.6698    2.34
 ```
+
+Each step passes the next a file path, so 60,000 images move through the pipe and only the
+table prints. Every result records the steps that made it, which is where `prep` comes from.
 
 Turn a video into an ordering puzzle and grade an answer. `shuffle` keeps the true order beside
 its output, and the same `shuffle` works on a CSV's rows or a file's lines:
 
 ```
-fk chunk -n 2 talk.mp4 | fk shuffle - | fk render -    # scrambled clips, a scrambled video, the true-order video
-fk score -p guess.json talk_chunks_shuffled
+chunk -n 2 talk.mp4 | shuffle | render    # scrambled clips, a scrambled video, the true-order video
+score -p guess.json talk_chunks_shuffled
 ```
 ```
 {"n": 4, "exact": 0.5, "adjacent": 0.3333, "kendall_tau": 0.6667}
@@ -47,14 +52,13 @@ Drop a file on fkit in the menu bar to see everything it can become, and run any
 ## Functions
 
 ```
-data      dataset-get  text -> dataset     ds-sample ds-scale  dataset -> dataset
+data      dataset-get  text -> dataset     ds-sample           dataset -> dataset
           csv-to-ds    csv -> dataset      ds-info             dataset -> text/json
 models    train        dataset -> model    evaluate            model -> json/metrics
           leaderboard  folder/metrics -> csv
           predict      model -> csv
 order     shuffle      video|csv|file|folder/chunks -> same
           chunk        video|csv|file -> folder/chunks/same
-tables    csv-stats    csv -> text/json    csv-plot            csv -> image
 machine   ai-spend battery-log left-running  text -> csv
 services  forall-bench text -> text
 video     render       folder/chunks/video -> same       reorder  folder/chunks/video -> video
@@ -67,6 +71,7 @@ The forall-bench token comes from `FORALL_API_TOKEN`, the Keychain item `forall-
 ## Use
 
 ```
+eval "$(~/fkit/fk env)"   # put every function on PATH (add it to your shell's rc file)
 fk                 # list functions
 fk sig             # every signature
 fk verify          # test everything (seconds)
@@ -90,8 +95,9 @@ can take several types (`video|csv|file`), and `returns: same` means it gives ba
 When a function needs to handle something new, add the type to its signature instead of writing
 a new function.
 
-Functions never overwrite their input. In a pipe, `-` takes the previous function's result:
-`fk chunk -n 2 clip.mp4 | fk shuffle - | fk render -`.
+Functions never overwrite their input. Given no input, a function reads it from a pipe:
+`chunk -n 2 clip.mp4 | shuffle | render`. `fk env` links each function into `bin/` (run it again
+after adding a function by hand); `fk <function>` also runs one.
 
 ## Menu bar
 

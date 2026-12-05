@@ -79,6 +79,17 @@ test("piped, a path-returning function prints only the path; '-' reads it", () =
   expect(existsSync(join(dir, "e.txt"))).toBe(true);
 });
 
+test("with no input, a pipe on stdin is the input; no pipe means no input", () => {
+  const r = sh("fk copy -o q.txt x.txt | fk copy -o f.txt");
+  expect([r.code, r.out]).toEqual([0, "f.txt\n"]);
+  expect(sh("fk count").err).toContain("usage");                     // stdin not a pipe: nothing read
+});
+
+test("a link named after a function runs it as a plain command", () => {
+  const r = sh(`FK_BIN="$PWD/bin" fk env && PATH="$PWD/bin:$PATH" count -a bytes x.txt`);
+  expect(r.out.trim().split("\n").pop()).toBe("12");
+});
+
 test("failures propagate through fk and through pipes", () => {
   expect(sh("fk copy p.txt -o e.txt").code).toBe(1);                 // e.txt exists: the function's own exit code
   expect(sh("fk copy p.txt -o e.txt | cat").out).toBe("");

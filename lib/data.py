@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["numpy>=2", "pandas>=2", "scikit-learn>=1.5", "torch>=2.5", "matplotlib>=3.9"]
+# dependencies = ["numpy>=2", "pandas>=2", "scikit-learn>=1.5", "torch>=2.5"]
 # ///
 """FKit's data functions: datasets, models, tables and plots.
 
@@ -160,34 +160,6 @@ def ds_sample(inp, opts):
     return save_ds(o, Xtr, ytr, Xte, yte, derive(d, f"sample n={len(Xtr)} t={len(Xte)} seed={seed}"))
 
 
-def ds_scale(inp, opts):
-    import numpy as np
-    d = load_ds(inp); how = opts["-m"]
-    Xtr, Xte = d["X_train"].astype(np.float32), d["X_test"].astype(np.float32)
-    if how == "standard":
-        mu, sd = Xtr.mean(0), Xtr.std(0); sd[sd < 1e-8] = 1.0
-        f = lambda X: (X - mu) / sd
-    else:
-        lo, hi = Xtr.min(0), Xtr.max(0); rg = hi - lo; rg[rg < 1e-8] = 1.0
-        f = lambda X: (X - lo) / rg
-    o = out_path(inp, opts, f"_{how}.npz")
-    return save_ds(o, f(Xtr), d["y_train"], f(Xte), d["y_test"], derive(d, f"scale {how} (fit on train)"))
-
-
-def plt_():
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    return plt
-
-
-def save_fig(fig, o):
-    def w(t):
-        fig.savefig(t, dpi=130, bbox_inches="tight", format=Path(o).suffix.lstrip(".") or "png")
-    atomic(Path(o), w)
-    return o
-
-
 def csv_to_ds(inp, opts):
     import numpy as np, pandas as pd
     from sklearn.model_selection import train_test_split
@@ -225,7 +197,8 @@ def prep(X, model, flat):
     if model["scale255"]:
         X = X / 255.0
     if flat:
-        return X.reshape(len(X), -1)
+        X = X.reshape(len(X), -1)
+        return X if "scale" not in model else (X - model["scale"][0]) / model["scale"][1]
     return X[:, None] if X.ndim == 3 else X.transpose(0, 3, 1, 2)    # NCHW
 
 
@@ -281,6 +254,9 @@ def train(inp, opts):
              "dataset": str(Path(inp).resolve()),
              "scale255": d["X_train"].dtype == np.uint8}
     X = prep(d["X_train"], model, flat=algo != "cnn"); y = d["y_train"]
+    if algo in ("linear", "knn", "mlp"):                    # scale-sensitive: standardize, fit on train only
+        mu, sd = X.mean(0), X.std(0); sd[sd < 1e-8] = 1.0
+        model["scale"] = (mu, sd); X = (X - mu) / sd
     if cls and not model["classes"]:
         model["classes"] = [str(i) for i in range(int(y.max()) + 1)]
     log(f"training {algo} on {meta.get('name')} ({len(X)} examples, {meta['task']})")
@@ -403,53 +379,6 @@ def leaderboard(inp, opts):
     log(df.drop(columns="file").to_string(index=False))
     o = Path(opts["-o"]).expanduser() if opts.get("-o") else Path(inp) / "leaderboard.csv"
     return atomic(o, lambda t: df.to_csv(t, index=False))
-
-
-# ---- tables -------------------------------------------------------------------------------
-def csv_stats(inp, opts):
-    import pandas as pd
-    need_file(inp, "csv")
-    df = pd.read_csv(inp)
-    cols = {}
-    for c in df.columns:
-        s = df[c]; e = {"dtype": str(s.dtype), "missing": int(s.isna().sum()), "unique": int(s.nunique())}
-        if pd.api.types.is_numeric_dtype(s):
-            e.update({k: (round(float(v), 4) if pd.notna(v) else None) for k, v in s.describe()[["mean", "std", "min", "50%", "max"]].items()})
-        else:
-            e["top"] = {str(k): int(v) for k, v in s.value_counts().head(5).items()}
-        cols[str(c)] = e
-    return json.dumps({"rows": len(df), "columns": len(df.columns), "per_column": cols}, indent=2)
-
-
-def csv_plot(inp, opts):
-    import numpy as np, pandas as pd
-    need_file(inp, "csv")
-    plt = plt_(); df = pd.read_csv(inp); kind, x, y = opts["-k"], opts["-x"], opts["-y"]
-    for c in (x, y):
-        if c and c not in df.columns:
-            die(f"no column {c}; columns: {', '.join(map(str, df.columns))}")
-    numc = df.select_dtypes("number").columns
-    if kind == "hist" and not x:
-        cols = list(numc[:16]); n = len(cols); s = int(np.ceil(np.sqrt(n))) or 1
-        fig, ax = plt.subplots(s, s, figsize=(s * 3, s * 2.4))
-        for a, c in zip(np.ravel(ax), cols):
-            a.hist(df[c].dropna(), bins=30); a.set_title(str(c), fontsize=8)
-        for a in np.ravel(ax)[n:]:
-            a.axis("off")
-    else:
-        x = x or (numc[0] if len(numc) else df.columns[0]); fig, a = plt.subplots(figsize=(7, 4.5))
-        if kind == "hist":
-            a.hist(df[x].dropna(), bins=40); a.set_xlabel(x)
-        elif kind == "bar":
-            v = df[x].value_counts().head(30) if not y else df.groupby(x)[y].mean().head(30)
-            v.plot.bar(ax=a); a.set_ylabel(y or "count")
-        else:
-            y = y or next((c for c in numc if c != x), None)
-            if y is None:
-                die("needs a numeric y column (-y)")
-            (a.plot if kind == "line" else a.scatter)(df[x], df[y], **({} if kind == "line" else {"s": 6}))
-            a.set_xlabel(x); a.set_ylabel(y)
-    return save_fig(fig, out_path(inp, opts, f"_{kind}.png"))
 
 
 # ---- orderings ----------------------------------------------------------------------------

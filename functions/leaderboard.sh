@@ -3,4 +3,8 @@
 # input: folder/metrics
 # returns: csv
 # file:  -o | Save to
-exec "$(dirname "$0")/../lib/data.py" "$0" "$@"
+# With no folder: everything under FK_DATA, where results go.
+args=("$@"); have=0
+while [ $# -gt 0 ]; do case $1 in -o) shift ;; -*) ;; *) have=1 ;; esac; shift; done
+[ $have = 1 ] || args+=("${FK_DATA:-$HOME/fkit-data}")
+exec "$(dirname "$0")/../lib/data.py" "$0" "${args[@]}"

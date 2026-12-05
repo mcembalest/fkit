@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # fk: run the functions in ./functions.
 #   fk                      list functions
-#   fk <function> [args]        run a function  (fk <function> -h for its usage)
-#   fk <function> [opts] -      take the input path from stdin (its last line)
-#                           options may come before or after the input
+#   fk <function> [args]    run a function  (fk <function> -h for its usage)
+#                           options may come before or after the input; with no input
+#                           and a pipe on stdin, the input is the pipe's last line
+#   fk env                  link every function into bin/ and print the PATH line:
+#                           eval "$(~/fkit/fk env)" makes each one a plain command
 #   fk sig [fn]           signatures: name  input -> returns
 #   fk check a b ...        check that a's return fits b's input, and so on
 #   fk new <name>           create a new function from a template
@@ -14,6 +16,8 @@
 #   fk a in.mp4 | fk b -
 # passes a's result to b. Functions that return `text` write their data to stdout as is.
 set -euo pipefail
+self=$(basename "$0")                         # called through a link in bin/: the link's name is the function
+case $self in fk|fk.sh) ;; *) set -- "$self" "$@" ;; esac
 src=$0
 while [ -L "$src" ]; do                       # follow symlinks so fk works from anywhere
   dir=$(cd "$(dirname "$src")" && pwd); src=$(readlink "$src")
@@ -22,6 +26,17 @@ done
 FK_HOME=$(cd "$(dirname "$src")" && pwd)
 FUNCTIONS="${FK_FUNCTIONS:-$FK_HOME/functions}"   # FK_FUNCTIONS: another functions folder (fk's own tests use one)
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.bun/bin:$PATH"
+
+BIN="${FK_BIN:-$FK_HOME/bin}"
+# link_bin: bin/ holds one link to fk per listed function, and nothing stale
+link_bin() {
+  mkdir -p "$BIN"
+  for l in "$BIN"/*; do [ -L "$l" ] && rm "$l"; done
+  for f in "$FUNCTIONS"/*.sh; do
+    [ -z "$(header old "$f")" ] || continue
+    ln -s "$FK_HOME/fk" "$BIN/$(basename "$f" .sh)"
+  done
+}
 
 need_bun() { command -v bun >/dev/null || { echo "bun not found: brew install oven-sh/bun/bun" >&2; exit 1; }; }
 header() { grep -m1 "^# $1:" "$2" | sed "s/^# $1:[[:space:]]*//" || true; }
@@ -56,7 +71,9 @@ case "${1:-}" in
       [ -z "$(header old "$f")" ] || continue                 # old names still run, but aren't listed
       printf "  %-18s %s\n" "$(basename "$f" .sh)" "$(header desc "$f")"
     done
-    echo; echo "fk <function> [args] | fk sig | fk check a b | fk verify | fk new <name> | fk gui" ;;
+    echo; echo "fk <function> [args] | fk sig | fk check a b | fk verify | fk new <name> | fk env | fk gui" ;;
+  env)
+    link_bin; printf 'export PATH="%s:$PATH"\n' "$BIN" ;;
   gui)
     need_bun; exec bun "$FK_HOME/server.ts" ;;
   sig|check)
@@ -75,7 +92,7 @@ case "${1:-}" in
     f="$FUNCTIONS/$name.sh"
     [ ! -e "$f" ] || { echo "already exists: $f" >&2; exit 1; }
     sed "s/__NAME__/$name/g" "$FK_HOME/template.sh" > "$f"
-    chmod +x "$f"
+    chmod +x "$f"; [ ! -d "$BIN" ] || link_bin
     echo "created $f" ;;
   *)
     fn="$FUNCTIONS/$1.sh"
@@ -98,6 +115,8 @@ case "${1:-}" in
         *) [ $have = 0 ] || usage_err "one input only (got '$in' and '$a')"; in=$a; have=1 ;;
       esac
     done
+    # No input given and a pipe on stdin: the input comes from the pipe, as if '-' were given.
+    if [ $have = 0 ] && [ -n "$(header input "$fn")" ] && [ -p /dev/stdin ]; then in=-; have=1; fi
     if [ "$in" = - ] && [ $have = 1 ]; then          # input from stdin: its last non-blank line
       in=$(grep -v '^[[:space:]]*$' | tail -n 1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' || true)
       # Piped in but empty: an earlier step failed and already said why, so fail quietly.

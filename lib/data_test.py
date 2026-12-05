@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["numpy>=2", "pandas>=2", "scikit-learn>=1.5", "torch>=2.5", "matplotlib>=3.9"]
+# dependencies = ["numpy>=2", "pandas>=2", "scikit-learn>=1.5", "torch>=2.5"]
 # ///
 """Invariants of the data functions (run by fk verify): splits never overlap, scaling and PCA learn
 from the training split only, a seed fixes the result, samples have the sizes asked for;
@@ -69,13 +69,13 @@ def test_sample_sizes_and_membership():
         assert ids(a) <= ids(Xtr) and ids(b) <= ids(Xte), "sample crossed splits"
 
 
-def test_scale_learns_from_train_only():
+def test_train_scales_from_train_only():
     Xtr, ytr, Xte, yte = arrays(DS)
     other = data.save_ds(TMP / "other.npz", Xtr, ytr, Xte * 100 + 7, yte, data.load_ds(DS)["meta"])
-    for fn, args in [("ds-scale", ["-m", "standard"]), ("ds-scale", ["-m", "minmax"])]:
-        a = arrays(fk(fn, *args, "-o", TMP / "a.npz", DS))[0]
-        b = arrays(fk(fn, *args, "-o", TMP / "b.npz", other))[0]
-        assert np.allclose(a, b), f"{fn} {args}: changing the test split changed the training split"
+    for algo in ("linear", "knn"):
+        a = data.load_model(fk("train", "-a", algo, "-o", TMP / "a.model", DS))["scale"]
+        b = data.load_model(fk("train", "-a", algo, "-o", TMP / "b.model", other))["scale"]
+        assert all(np.allclose(x, y) for x, y in zip(a, b)), f"{algo}: changing the test split changed the scaling"
 
 
 def test_evaluate_and_predict_agree():
