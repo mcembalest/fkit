@@ -62,7 +62,7 @@ case "${1:-}" in
     need_bun; exec bun "$FK_HOME/lib/sig.ts" "$@" ;;
   verify)   # headers, fk's behavior, the Python tools' tests, every script parses, shellcheck
     need_bun; (cd "$FK_HOME" && bun test lib/)
-    if command -v uv >/dev/null; then "$FK_HOME/lib/data_test.py" && "$FK_HOME/lib/machine_test.py"
+    if command -v uv >/dev/null; then for t in "$FK_HOME"/lib/*_test.py; do [ -e "$t" ] || continue; "$t" || exit 1; done
     else echo "(uv not installed: the Python tools' tests were skipped)"; fi
     scripts=("$FK_HOME/fk" "$FK_HOME/template.sh" "$FK_HOME"/lib/*.sh "$TOOLS"/*.sh)
     for f in "${scripts[@]}"; do bash -n "$f" || exit 1; done
