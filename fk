@@ -51,6 +51,7 @@ header() { grep -m1 "^# $1:" "$2" | sed "s/^# $1:[[:space:]]*//" || true; }
 # help FN: the header, read out: signature, what it does, options
 help() {
   local n; n=$(basename "$1" .sh)
+  local ext; ext=$(exts "$(header returns "$1")"); ext=${ext:+.${ext// /, .}}
   printf '%s: %s -> %s\n' "$n" "$(header input "$1")" "$(header returns "$1")"
   sed -nE 's/^# desc:[[:space:]]*//p' "$1" | tr '\n' ' ' | sed 's/ $//' | fold -s -w 88 | sed 's/ $//'; echo
   sed -nE 's/^# (opt|file|dir|flag):[[:space:]]*//p;' "$1" | awk -F'|' -v kinds="$(sed -nE 's/^# (opt|file|dir|flag):.*/\1/p' "$1" | tr '\n' ' ')" '
@@ -60,11 +61,20 @@ help() {
       d = ($4 != "") ? $2 ": " $4 : $2; gsub(/,/, "|", d) ; if ($4 == "") d = $2
       if ($4 != "") { c = $4; gsub(/ *, */, "|", c); d = $2 " (" c ")" }
       def = ($3 != "" && kind != "flag") ? "   default " $3 : ""
-      printf "  %-3s%-8s%s%s\n", $1, arg, d, def }'
+      if ($1 == "-o" && ext != "") d = d " (" ext ")"
+      printf "  %-3s%-8s%s%s\n", $1, arg, d, def }' ext="$ext"
 }
 
 contract() { echo "fk: contract broken: $*" >&2; exit 2; }
 usage_err() { echo "error: $* (fk $(basename "$fn" .sh) -h for usage)" >&2; exit 1; }
+
+# exts TYPE: the extensions a path of that type may have (none: any)
+exts() {
+  case ${1%%/*} in
+    dataset) echo npz ;; model) echo model ;; csv) echo "csv tsv" ;; json) echo json ;;
+    video) echo "mp4 mov m4v mkv webm avi" ;; image) [ "$1" = image/gif ] && echo gif || echo "png jpg jpeg gif webp" ;;
+  esac
+}
 
 # is_a PATH TYPE: does the path hold a value of that type? Checks the base type (the word
 # before any "/"), by kind of path and extension; refinements like json/metrics are checked
@@ -104,6 +114,7 @@ case "${1:-}" in
 
 NAME -h          what it does, its options
 fk log           what ran on this machine: by whom, on what, what it made, what it cost
+                 (--running, --since 1h, --fn NAME, --session ID, --json)
 fk feed          the same log as a page, with each output in place
 fk why PATH      the calls that made a file
 fk new NAME      write a function (fk sig, fk check, fk verify, fk env)
@@ -146,6 +157,7 @@ EOT
     opts=(); in=""; have=0
     while [ $# -gt 0 ]; do
       a=$1; shift
+      case $a in -[a-zA-Z]" "*) set -- "${a#* }" "$@"; a=${a%% *} ;; esac   # "-e 10" as one word (zsh's $var)
       case $a in
         -h|--help) help "$fn"; exit 0 ;;
         --fresh) export FK_FRESH=1 ;;
@@ -174,6 +186,12 @@ EOT
       [ -n "$matched" ] || contract "input $in is not a $input"
       case $returns in same) returns=$matched ;; */same) returns=${returns%same}$matched ;; esac
     fi
+    # -o names the output: say before running if its extension can't hold what the function returns
+    for ((i = 0; i + 1 < ${#opts[@]}; i++)); do
+      [ "${opts[i]}" = -o ] || continue
+      want=$(exts "$returns"); o=${opts[i+1]}; e=$(printf '%s' "${o##*.}" | tr '[:upper:]' '[:lower:]')
+      [ -z "$want" ] || case " $want " in *" $e "*) ;; *) usage_err "-o $o: a ${returns%%/*} is saved as .${want// /, .}" ;; esac
+    done
     if [ "${returns%%/*}" = text ]; then                     # data on stdout: nothing to check
       exec "$BASH" "$fn" "$@"
     fi

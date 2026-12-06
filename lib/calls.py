@@ -123,10 +123,13 @@ def call_key(fn: Path, inp, opts, memo):
             continue
         q = Path(o)
         prev = norm[-2] if len(norm) > 1 else ""
-        if prev == "-o":
-            norm[-1] = str(q.resolve())
-        elif q.is_file():
-            norm[-1] = f"{q.resolve()}#{file_hash(q, memo)[:16]}"
+        try:
+            if prev == "-o":
+                norm[-1] = str(q.resolve())
+            elif q.is_file():
+                norm[-1] = f"{q.resolve()}#{file_hash(q, memo)[:16]}"
+        except OSError:          # a long value (a list of 77 choices) is no path
+            pass
     return hashlib.sha256(json.dumps([code_hash(fn, memo), fn.stem, str(src.resolve()), file_hash(src, memo), norm]).encode()).hexdigest()[:16]
 
 
@@ -265,7 +268,9 @@ def log_text(*args):
         parts = [r["fn"]] + ([rel(r["input"], b)] if r.get("input") else []) + [rel(o, b) if "/" in o else o for o in r["opts"]]
         s = " ".join(parts)
         return s if len(s) <= 34 else s[:33] + "…"
-    for r in done[-n:] + now:
+    shown = done[-n:] + now
+    paid = any((r.get("usd") or 0) >= 0.005 for r in shown)      # a cost column only when something cost
+    for r in shown:
         st = "running" if r["status"] == "running" else "reuse" if r.get("reused") else "done" if r["status"] == 0 else f"exit {r['status']}"
         if st == "running":
             tail = f"{ago(r['start']):>4}  cpu {cpu.get(r['pid'], 0):.0f}%"
@@ -273,7 +278,8 @@ def log_text(*args):
             outs = r.get("outputs") or []
             o = f"→ {rel(outs[0]['path'], r.get('cwd'))}" + (f" +{len(outs) - 1}" if len(outs) > 1 else "") if outs else ""
             took = f"{ago(r['reused'])} ago" if r.get("reused") else f"{r.get('seconds', 0):.0f}s"
-            tail = f"{took:>7}  {'$%.2f' % r['usd'] if (r.get('usd') or 0) >= 0.005 else '':>5}  {o}"
+            usd = ('$%.2f' % r['usd'] if (r.get('usd') or 0) >= 0.005 else '') if paid else None
+            tail = f"{took:>7}  " + (f"{usd:>5}  " if usd is not None else "") + o
         print(f"{st:<8} {cmd(r):<34} {who(r):<14}{tail}".rstrip())
 
 

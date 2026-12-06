@@ -1,7 +1,7 @@
 # picture | what to say
 | A bank's support inbox. Ten thousand customer messages, read, routed and explained with f-kit.
-train.decide.png | First, triage. A decision model answered four questions about every message: its topic, and whether it is urgent, fraud, or frustrated. Twelve seconds, twenty cents. Refunds, disputes and cash machines hold most of the urgent and fraud cases.
-| 534 messages were flagged as fraud. Against labels a person wrote, 96 percent of them are fraud, and they include 86 percent of all the fraud in the inbox.
+train.decide.png | First, triage. A decision model answered four questions about every message: its topic, and whether it is urgent, fraud, or frustrated. Eight seconds, twenty cents. Refunds, disputes and cash machines hold most of the urgent and fraud cases.
+| 536 messages were flagged as fraud. Against labels a person wrote, 96 percent of them are fraud, and they include 86 percent of all the fraud in the inbox.
 runs/leaderboard.png | Next, routing to 77 intents. The decision model, with no training, gets 84 percent right. Sixteen models trained in half a minute need all ten thousand labelled messages to match it.
 | When the decision model and the best trained model agree, which is 76 percent of messages, they are right 98 percent of the time. Only the other quarter needs a person.
 runs/n0.mlp.metrics.png | The mistakes left are near twins. Why verify my identity, against verify my identity. A virtual card, against a disposable one.

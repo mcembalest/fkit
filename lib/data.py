@@ -378,7 +378,7 @@ def evaluate_answers(inp, opts):
         r["usd"] = round(u.get("cost_usd") or u.get("input_tokens", 0) * 0.042e-6, 4) if u else None
     except (OSError, ValueError):
         pass
-    log(f"{r['algo']} on {r['dataset_name']}: accuracy {r['accuracy']:.4f}, macro-F1 {r['macro_f1']:.4f}")
+    log(f"{r['algo']}: accuracy {r['accuracy']:.4f}, macro-F1 {r['macro_f1']:.4f} on {r['n_test']:,} answers")
     o = out_path(inp, opts, ".metrics.json")
     return atomic(o, lambda f: Path(f).write_text(json.dumps(r, indent=2)))
 
@@ -398,11 +398,11 @@ def evaluate(inp, opts):
                  macro_f1=round(float(M.f1_score(y, yp, average="macro")), 4),
                  classes=model["classes"],
                  confusion=M.confusion_matrix(y, yp, labels=list(range(len(model["classes"])))).tolist())
-        log(f"{model['algo']} on {r['dataset_name']}: accuracy {r['accuracy']:.4f}, macro-F1 {r['macro_f1']:.4f}")
+        log(f"{model['algo']}: accuracy {r['accuracy']:.4f}, macro-F1 {r['macro_f1']:.4f} on {r['n_test']:,} test rows")
     else:
         r.update(rmse=round(float(np.sqrt(M.mean_squared_error(y, yp))), 4),
                  mae=round(float(M.mean_absolute_error(y, yp)), 4), r2=round(float(M.r2_score(y, yp)), 4))
-        log(f"{model['algo']} on {r['dataset_name']}: RMSE {r['rmse']}, R² {r['r2']}")
+        log(f"{model['algo']}: RMSE {r['rmse']}, R² {r['r2']} on {r['n_test']:,} test rows")
     o = out_path(inp, opts, f".{Path(dp).stem}.metrics.json" if opts.get("-d") else ".metrics.json")
     return atomic(o, lambda t: Path(t).write_text(json.dumps(r, indent=2)))
 
@@ -440,7 +440,13 @@ def leaderboard(inp, opts):
         die(f"no *.metrics.json under {inp} (run fk evaluate first)")
     df = pd.DataFrame(rows).dropna(axis=1, how="all")
     df = df.sort_values([c for c in ("dataset", "accuracy", "r2") if c in df], ascending=[True] + [False] * (len([c for c in ("accuracy", "r2") if c in df])))
-    log(df.drop(columns="file").to_string(index=False))
+    view = df[[c for c in ("algo", "n_train", "accuracy", "macro_f1", "rmse", "r2", "train_s") if c in df]].copy()
+    if "n_train" in view:
+        view["n_train"] = view["n_train"].map(lambda v: "-" if pd.isna(v) else f"{v:,.0f}")
+    by = "accuracy" if "accuracy" in view else "r2" if "r2" in view else None
+    if by:
+        view = view.sort_values(by, ascending=False)
+    log(f"{len(df)} models" + (f", best 8" if len(df) > 8 else "") + "\n" + view.head(8).to_string(index=False, na_rep="-"))
     o = Path(opts["-o"]).expanduser() if opts.get("-o") else Path(inp) / "leaderboard.csv"
     return atomic(o, lambda t: df.to_csv(t, index=False))
 
@@ -471,7 +477,13 @@ def profile(inp, opts):
             else:
                 if n_u <= 200:
                     info["values"] = {str(k): int(v) for k, v in s.value_counts().sort_index().items()}
-                desc = f"{n_u} values, most common " + ", ".join(f"{k} {100 * v / len(s):.0f}%" for k, v in list(info["top"].items())[:3])
+                desc = f"{n_u} values: "
+                for k, v in info["top"].items():                 # as many common values as fit one line
+                    part = f"{k} {100 * v / len(s):.0f}%"
+                    if len(f"  {c}: {desc}{part}") > 80 and not desc.endswith(": "):
+                        desc += "…"; break
+                    desc += part + ", "
+                desc = desc.rstrip(", ")
         if info["missing"]:
             desc += f", {info['missing']} missing"
         cols[str(c)] = info; lines.append(f"  {c}: {desc}")
@@ -487,7 +499,7 @@ def rows(inp, opts):
     """The rows of a CSV that meet a condition, sorted, with chosen columns: a queue to work through."""
     import pandas as pd
     need_file(inp, "csv")
-    df = pd.read_csv(inp)
+    df = pd.read_csv(inp); total = len(df)
     if opts.get("-w"):
         try:
             df = df.query(opts["-w"], engine="python")
@@ -503,9 +515,10 @@ def rows(inp, opts):
         if bad := [c for c in keep if c not in df.columns]:
             die(f"no column {', '.join(bad)}; columns: {', '.join(df.columns)}")
         df = df[keep]
+    found = len(df)
     if n := num(opts, "-n", int):
         df = df.head(n)
-    log(f"{len(df):,} rows")
+    log(f"{found:,} of {total:,} rows" + (f", kept the first {len(df):,}" if len(df) < found else ""))
     log(df.head(5).to_string(index=False, max_colwidth=50))
     o = out_path(inp, opts, ".rows.csv")
     return atomic(o, lambda t: df.to_csv(t, index=False))
