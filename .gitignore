@@ -2,14 +2,3 @@
 __pycache__/
 apps/*/*.app/
 bin/
-# personal: kept here, never pushed
-apps/usage/
-functions/forall-bench.sh
-functions/report.sh
-lib/shuffle_report.ts
-functions/frame-shuffle.sh
-functions/shuffle-render.sh
-functions/shuffle-report.sh
-functions/shuffle-score.sh
-functions/submission-render.sh
-apps/
