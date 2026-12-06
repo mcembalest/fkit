@@ -2,6 +2,7 @@
 # desc: A decision model answers typed questions about each piece (yes/no probabilities, or choices); a CSV, one column per question.
 # input: csv|folder/chunks|file
 # returns: csv/answers
+# group: judgment
 # file: -f | Questions (JSON, TypeSafe format)
 # opt:  -q | Question |
 # opt:  -y | Yes means |

@@ -4,6 +4,7 @@
 # file:  -p | Order
 # file:  -o | Output mp4
 # returns: video
+# group: video
 set -euo pipefail
 usage() { echo "usage: reorder -p order.json [-o out.mp4] run.json" >&2; exit 1; }
 sub=""; out=""

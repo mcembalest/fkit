@@ -3,6 +3,7 @@
 # input: file
 # from: say, ffmpeg
 # returns: video
+# group: video
 # opt:  -v | Voice (say -v '?'; default: the system voice) |
 # opt:  -r | Words per minute | 180
 # file:  -o | Save to

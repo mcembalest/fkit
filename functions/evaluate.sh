@@ -2,6 +2,7 @@
 # desc: A model's score on the test split it was trained for (or another, -d); or a CSV of answers scored against a truth column (-t, -p).
 # input: model|csv
 # returns: json/metrics
+# group: models
 # file:  -d | Other dataset
 # opt:  -t | Truth column (CSV) |
 # opt:  -p | Answer column (CSV) | answer

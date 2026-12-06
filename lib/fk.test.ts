@@ -91,8 +91,8 @@ test("a link named after a function runs it as a plain command", () => {
 });
 
 test("failures propagate through fk and through pipes", () => {
-  expect(sh("fk copy p.txt -o e.txt").code).toBe(1);                 // e.txt exists: the function's own exit code
-  expect(sh("fk copy p.txt -o e.txt | cat").out).toBe("");
+  expect(sh("fk copy --fresh p.txt -o e.txt").code).toBe(1);         // e.txt exists: the function's own exit code
+  expect(sh("fk copy --fresh p.txt -o e.txt | cat").out).toBe("");
   expect(sh("set -o pipefail; fk copy nope | fk copy -").code).not.toBe(0);
   expect(sh("fk count - </dev/null").code).toBe(1);                  // '-' with nothing on stdin
 });
@@ -105,4 +105,26 @@ test("every call is recorded; the log page links an output to the call that used
   const doc = readFileSync(page.stdout.toString().trim(), "utf8");
   expect(doc).toContain("r2.txt");
   expect(doc).toMatch(/from copy/);
+});
+
+test("the same call again gives the earlier outputs; --fresh runs it; fk log shows both", async () => {
+  const calls = join(dir, "calls", "calls.jsonl");
+  writeFileSync(join(dir, "s.txt"), "same\n");
+  expect(sh("fk copy -o s1.txt s.txt").code).toBe(0);
+  for (let i = 0; i < 100 && !(existsSync(calls) && readFileSync(calls, "utf8").includes("s1.txt")); i++) await Bun.sleep(100);
+  const again = sh("fk copy -o s1.txt s.txt");                        // s1.txt exists: a fresh run would refuse
+  expect([again.code, again.out]).toEqual([0, "s1.txt\n"]);
+  expect(again.err).toContain("reused");
+  writeFileSync(join(dir, "s.txt"), "changed\n");                     // new content: a new call
+  expect(sh("fk copy -o s1.txt s.txt").code).toBe(1);
+  const log = sh("fk log --fn copy");
+  expect(log.out).toMatch(/^reuse +copy s\.txt -o s1\.txt/m);
+  expect(sh("fk log --json --fn copy -n 3").out).toContain('"reused"');
+});
+
+test("-h reads the header out; fk lists functions by group with their types", () => {
+  const h = sh("fk copy -h");
+  expect([h.code, h.out.split("\n")[0]]).toEqual([0, "copy: file -> file"]);
+  expect(h.out).toContain("-o");
+  expect(sh("fk").out).toMatch(/copy +file -> file/);
 });

@@ -3,5 +3,6 @@
 # input: text
 # from: top
 # returns: csv
+# group: machine
 # file:  -o | Save to
 exec "$(dirname "$0")/../lib/machine.py" "$0" "$@"

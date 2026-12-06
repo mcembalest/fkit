@@ -5,11 +5,18 @@
 # ///
 """Every call fk runs, recorded; and the calls behind any file.
 
+  calls.py begin FN_FILE PID INPUT [OPTION...]   (fk, before each call) prints `run`, or `reuse` and the
+                             outputs of the same call done before; waits first if the same call is running
   calls.py record FN_FILE STATUS START INPUT INPUT_TYPE RETURNS OUTPUTS_FILE [OPTION...]   (fk, after each call)
+  calls.py log [--since 1h] [--fn F] [--session S] [--running] [--json] [-n N]   (fk log) the log as text
   calls.py why PATH          (fk why PATH)
   calls.py page              (fk log) write the run log page, log.html beside FK_CALLS
   calls.py backfill          read earlier fk calls out of Claude Code's session transcripts
                              into history.jsonl beside FK_CALLS (rewritten each time)
+
+Two calls are the same call when they run the same code (the function and fkit's lib), on the same
+input file with the same content, with the same options (a file named in an option counts by its
+content too). A running call leaves a note in running/ beside FK_CALLS until it is recorded.
 
 A record is one JSON line in FK_CALLS (default ~/.local/state/fkit/calls.jsonl): the function,
 its options, its input and the input's content hash, its outputs and theirs. A file is matched
@@ -22,6 +29,7 @@ import csv, hashlib, html, json, os, re, subprocess, sys, time
 from pathlib import Path
 
 CALLS = Path(os.environ.get("FK_CALLS", Path.home() / ".local/state/fkit/calls.jsonl"))
+RUNNING = CALLS.with_name("running")       # one note per call in progress, named by fk's pid
 HASHES = CALLS.with_name("hashes.json")      # (path, size, mtime) -> content hash, so nothing is hashed twice
 
 
@@ -79,19 +87,194 @@ def record(fn_file, status, start, inp, input_type, returns, outputs_file, *opts
     src = Path(inp).resolve() if is_path else None
     outs = [Path(l).resolve() for l in Path(outputs_file).read_text().splitlines() if l.strip()]
     outs = [o for o in outs if o.exists()]
-    agent = os.environ.get("AI_AGENT", "").split("_")[0] or ("claude-code" if os.environ.get("CLAUDECODE") else "")
     rec = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "fn": fn.stem, "fn_hash": file_hash(fn, memo)[:16],
            "status": int(status), "seconds": round(time.time() - float(start), 1), "cwd": os.getcwd(),
-           "caller": agent or "you", "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")[:8], "usd": cost(outs, float(start)),
+           "caller": caller(), "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")[:8], "usd": cost(outs, float(start)),
            "opts": list(opts), "input_type": input_type, "returns": returns,
            "input": str(src) if is_path else inp, "input_is_path": is_path,
            # a folder input is matched by the calls that wrote into it, not hashed whole (it may be all of FK_DATA)
            "input_hash": content_hash(src, memo) if is_path and src.is_file() else None,
-           "outputs": [{"path": str(o), "hash": content_hash(o, memo)} for o in outs]}
+           "outputs": [{"path": str(o), "hash": content_hash(o, memo)} for o in outs],
+           "key": call_key(fn, inp, opts, memo)}
     CALLS.parent.mkdir(parents=True, exist_ok=True)
     with open(CALLS, "a") as f:
         f.write(json.dumps(rec) + "\n")
     HASHES.write_text(json.dumps(memo))
+    if os.environ.get("FK_PID"):
+        for ext in (".json", ".ended"):
+            (RUNNING / f"{os.environ['FK_PID']}{ext}").unlink(missing_ok=True)
+
+
+def code_hash(fn: Path, memo):
+    home = Path(__file__).resolve().parent.parent
+    files = [fn, home / "fk"] + sorted(f for f in (home / "lib").iterdir() if f.suffix in (".py", ".ts", ".sh"))
+    return hashlib.sha256("".join(file_hash(f, memo) for f in files if f.is_file()).encode()).hexdigest()[:16]
+
+
+def call_key(fn: Path, inp, opts, memo):
+    """The same-call key, or None when the input is not a file (text, a folder): such calls are never reused."""
+    src = Path(inp)
+    if not inp or not src.is_file():
+        return None
+    norm, it = [], iter(opts)
+    for o in it:
+        norm.append(o)
+        if o.startswith("-") and o[1:].isalpha():
+            continue
+        q = Path(o)
+        prev = norm[-2] if len(norm) > 1 else ""
+        if prev == "-o":
+            norm[-1] = str(q.resolve())
+        elif q.is_file():
+            norm[-1] = f"{q.resolve()}#{file_hash(q, memo)[:16]}"
+    return hashlib.sha256(json.dumps([code_hash(fn, memo), fn.stem, str(src.resolve()), file_hash(src, memo), norm]).encode()).hexdigest()[:16]
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def running(ending=False):
+    """Calls in progress; notes left by calls that died are removed. With ending, also calls that
+    finished and are being recorded (fk renames PID.json to PID.ended when the function returns)."""
+    out = []
+    for f in sorted(RUNNING.glob("*.json")) + (sorted(RUNNING.glob("*.ended")) if ending else []) if RUNNING.exists() else []:
+        try:
+            r = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if f.suffix == ".json" and alive(r["pid"]) or f.suffix == ".ended" and time.time() - f.stat().st_mtime < 60:
+            out.append(r)
+        else:
+            f.unlink(missing_ok=True)
+    return out
+
+
+def who(r):
+    return f"{r.get('session') or r.get('caller', 'you')}"[:4] + " " + Path(r.get("cwd", "/")).name
+
+
+def ago(t):
+    s = time.time() - (t if isinstance(t, (int, float)) else time.mktime(time.strptime(t, "%Y-%m-%dT%H:%M:%S")))
+    return f"{s:.0f}s" if s < 60 else f"{s / 60:.0f}m" if s < 3600 else f"{s / 3600:.0f}h" if s < 86400 else f"{s / 86400:.0f}d"
+
+
+def begin(fn_file, pid, inp, *opts):
+    memo = load_hashes(); fn = Path(fn_file)
+    key = call_key(fn, inp, opts, memo)
+    HASHES.write_text(json.dumps(memo))
+    fresh = os.environ.get("FK_FRESH") == "1"
+    note = {"pid": int(pid), "start": time.time(), "fn": fn.stem, "opts": list(opts), "input": str(Path(inp).resolve()) if inp and Path(inp).exists() else inp,
+            "cwd": os.getcwd(), "key": key, "caller": caller(), "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")[:8]}
+    if key and not fresh:
+        waited = False
+        while True:
+            same = [r for r in running(ending=True) if r.get("key") == key and r["pid"] != int(pid)]
+            if not same:
+                break
+            if not waited:
+                r = same[0]
+                print(f"waiting: the same call is running ({who(r)}, started {ago(r['start'])} ago)", file=sys.stderr)
+                waited = True
+            time.sleep(0.5)
+        for c in reversed(load_calls()):
+            if c.get("key") == key and c["status"] == 0 and c["outputs"] and all(
+                    Path(o["path"]).exists() and content_hash(Path(o["path"]), memo) == o["hash"] for o in c["outputs"]):
+                rec = dict(c, time=time.strftime("%Y-%m-%dT%H:%M:%S"), seconds=0, usd=0, status=0, reused=c["time"],
+                           caller=note["caller"], session=note["session"], cwd=note["cwd"])
+                with open(CALLS, "a") as f:
+                    f.write(json.dumps(rec) + "\n")
+                print(f"reuse\t{ago(c['time'])} ago, {who(c)}")
+                for o in c["outputs"]:
+                    print(rel(o["path"]))
+                return
+    RUNNING.mkdir(parents=True, exist_ok=True)
+    (RUNNING / f"{pid}.json").write_text(json.dumps(note))
+    print("run")
+
+
+def caller():
+    return os.environ.get("AI_AGENT", "").split("_")[0] or ("claude-code" if os.environ.get("CLAUDECODE") else "") or "you"
+
+
+def rel(p, base=None):
+    p = str(p); here = (base or os.getcwd()) + os.sep; home = str(Path.home())
+    return p[len(here):] if p.startswith(here) else "~" + p[len(home):] if p.startswith(home) else p
+
+
+def cpu_of(pids):
+    """Each pid's CPU %, its descendants included."""
+    try:
+        rows = [l.split() for l in subprocess.run(["ps", "-Ao", "pid=,ppid=,%cpu="], capture_output=True, text=True).stdout.splitlines()]
+    except OSError:
+        return {}
+    kids, cpu = {}, {}
+    for r in rows:
+        if len(r) == 3:
+            kids.setdefault(int(r[1]), []).append(int(r[0])); cpu[int(r[0])] = float(r[2])
+    def tree(p):
+        return cpu.get(p, 0) + sum(tree(k) for k in kids.get(p, []))
+    return {p: tree(p) for p in pids}
+
+
+def since_secs(s):
+    m = re.fullmatch(r"(\d+)([smhd])", s or "")
+    if not m:
+        sys.exit(f"--since takes a span like 30m, 2h, 7d (got {s})")
+    return int(m[1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
+
+
+def log_text(*args):
+    a = list(args); flag = lambda k: k in a and not a.remove(k)
+    def val(k, d=None):
+        if k in a:
+            i = a.index(k); v = a[i + 1] if i + 1 < len(a) else None; del a[i:i + 2]; return v
+        return d
+    js, only_running = flag("--json"), flag("--running")
+    span, fn, sess, n = val("--since", "24h"), val("--fn"), val("--session"), int(val("-n", "20"))
+    if a:
+        sys.exit(f"fk log: unknown {' '.join(a)} (fk log [--since 24h] [--fn F] [--session S] [--running] [--json] [-n 20])")
+    cut = time.time() - since_secs(span)
+    keep = lambda r: (not fn or r["fn"] == fn) and (not sess or (r.get("session") or "").startswith(sess))
+    now = [dict(r, status="running") for r in running() if keep(r)]
+    done = [] if only_running else [c for c in load_calls() if keep(c) and time.mktime(time.strptime(c["time"], "%Y-%m-%dT%H:%M:%S")) >= cut]
+    if js:
+        for r in done[-n:] + now:
+            print(json.dumps(r))
+        return
+    cpu = cpu_of([r["pid"] for r in now])
+    sessions = {c.get("session") or c.get("caller") for c in done + now}
+    usd = sum(c.get("usd") or 0 for c in done)
+    k = len(now) if only_running else len(done)
+    head = f"{'running now' if only_running else 'last ' + span}: {k} call{'s' if k != 1 else ''}, {len(sessions)} session{'s' if len(sessions) != 1 else ''}"
+    if now and not only_running:
+        head += f", {len(now)} running"
+    if usd >= 0.005:
+        head += f", ${usd:.2f}"
+    if len(done) > n:
+        head += f" (latest {n}; -n for more)"
+    print(head)
+    def cmd(r):
+        # the input first (fk takes options on either side), so a cut drops options, not what it ran on
+        # paths relative to the folder the call ran in, which the next column names
+        b = r.get("cwd")
+        parts = [r["fn"]] + ([rel(r["input"], b)] if r.get("input") else []) + [rel(o, b) if "/" in o else o for o in r["opts"]]
+        s = " ".join(parts)
+        return s if len(s) <= 34 else s[:33] + "…"
+    for r in done[-n:] + now:
+        st = "running" if r["status"] == "running" else "reuse" if r.get("reused") else "done" if r["status"] == 0 else f"exit {r['status']}"
+        if st == "running":
+            tail = f"{ago(r['start']):>4}  cpu {cpu.get(r['pid'], 0):.0f}%"
+        else:
+            outs = r.get("outputs") or []
+            o = f"→ {rel(outs[0]['path'], r.get('cwd'))}" + (f" +{len(outs) - 1}" if len(outs) > 1 else "") if outs else ""
+            took = f"{ago(r['reused'])} ago" if r.get("reused") else f"{r.get('seconds', 0):.0f}s"
+            tail = f"{took:>7}  {'$%.2f' % r['usd'] if (r.get('usd') or 0) >= 0.005 else '':>5}  {o}"
+        print(f"{st:<8} {cmd(r):<34} {who(r):<14}{tail}".rstrip())
 
 
 def load_calls():
@@ -460,6 +643,10 @@ if __name__ == "__main__":
     cmd, *rest = sys.argv[1:] or [""]
     if cmd == "record":
         record(*rest)
+    elif cmd == "begin":
+        begin(*rest)
+    elif cmd == "log":
+        log_text(*rest)
     elif cmd == "why" and len(rest) == 1:
         why(rest[0])
     elif cmd == "backfill":

@@ -3,6 +3,7 @@
 # input: text
 # from: ~/.claude
 # returns: csv
+# group: machine
 # opt:  -b | By | project | project,model,day,hour,session
 # file:  -o | Save to
 exec "$(dirname "$0")/../lib/machine.py" "$0" "$@"

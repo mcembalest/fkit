@@ -2,6 +2,7 @@
 # desc: A picture of a table: bars or lines, grouped and aggregated if asked (-a mean, sum, count); a model's metrics as its most common mistakes.
 # input: csv|json/metrics
 # returns: image
+# group: tables
 # opt:  -x | X column (default: first) |
 # opt:  -y | Y column(s) |
 # opt:  -g | Series column |

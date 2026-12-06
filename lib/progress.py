@@ -6,8 +6,9 @@
 
     python3 progress.py watch FILE PID [TOTAL_BYTES] [LABEL]   # bash: bar for a file another process writes
 
-A terminal gets a coloured bar redrawn ~15 times a second; anything else (a log file)
-gets plain text redrawn twice a second with carriage returns. Unknown totals get a spinner.
+A terminal gets a coloured bar redrawn ~15 times a second; anything else (an agent's shell,
+a pipe, a log file) gets nothing, since the function's own summary line says what happened.
+Unknown totals get a spinner.
 Python 3.9-compatible: macOS's system python3 runs the `watch` form.
 """
 import os, sys, time
@@ -34,7 +35,7 @@ class Bar:
     def __init__(self, total=None, label="", unit="", stream=sys.stderr):
         self.total, self.label, self.unit, self.out = total or None, label, unit, stream
         self.tty = stream.isatty() and os.environ.get("TERM") != "dumb"
-        self.every = 1 / 15 if self.tty else 0.5
+        self.every = 1 / 15
         self.n, self.t0, self.last, self.rate, self.suffix, self.tick = 0, time.time(), 0.0, 0.0, "", 0
         self._mark = (self.t0, 0)
 
@@ -81,10 +82,14 @@ class Bar:
 
     def _draw(self, now):
         self.last = now
+        if not self.tty:
+            return
         self.out.write("\r" + self._line(now) + ("\033[K" if self.tty else ""))
         self.out.flush()
 
     def close(self, ok=True):
+        if not self.tty:
+            return
         if ok is None and not self.n:           # nothing happened: leave no line behind
             self.out.write("\r\033[K" if self.tty else "")
             self.out.flush()

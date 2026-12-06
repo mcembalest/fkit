@@ -231,7 +231,8 @@ def decide_many(inp, opts):
     if not typesafe_key():
         die("-f asks Jev, and there is no TypeSafe key: set TYPESAFE_API_KEY or add it to the login Keychain")
     usage = {"input_tokens": 0, "calls": 0}
-    log(f"asking {len(questions)} questions about each of {len(items)} pieces with jev…")
+    if sys.stderr.isatty():
+        log(f"asking {len(questions)} questions about each of {len(items)} pieces with jev…")
     t = time.time()
     got = jev_all(items, questions, usage, max(1, int(num(opts, "-b") or 40) // len(questions)))
     header, rows = ["id"], []
@@ -245,13 +246,29 @@ def decide_many(inp, opts):
         rows.append(row)
     out = out_path(inp, opts, ".decide.csv")
     write_csv(out, *with_input(inp, header, rows))
-    for name, q in questions.items():                       # the view: how many clear yeses per yes/no question
+    log(spent(len(items), f"{len(questions)} questions", "jev", usage, time.time() - t))
+    for name, q in questions.items():                       # the view: clear yeses per yes/no question, top choices otherwise
         if q.get("type") == "noul":
             vals = [a[name]["noul"] for a in got]
-            log(f"{name}: yes {sum(v > YES for v in vals)}  no {sum(v < NO for v in vals)}  unsettled {sum(NO <= v <= YES for v in vals)}")
+            log(f"  {name}: yes {sum(v > YES for v in vals):,}  no {sum(v < NO for v in vals):,}  unsettled {sum(NO <= v <= YES for v in vals):,}")
+        else:
+            log(f"  {name}: " + tally([a[name].get("choice") for a in got]))
     atomic(out.with_suffix(".json"), lambda p: p.write_text(json.dumps(
         {"questions": questions, "backend": "jev", "pieces": len(items), "seconds": round(time.time() - t, 1), "usage": usage}, indent=2) + "\n"))
     return out
+
+
+def spent(n, what, backend, usage, secs):
+    usd = usage.get("cost_usd") or usage.get("input_tokens", 0) * 0.042e-6 if backend == "jev" else usage.get("cost_usd", 0)
+    return f"{n:,} pieces × {what}, {backend}: {usage.get('calls', 0):,} calls, {secs:.0f} s" + (f", ${usd:.2f}" if usd else "")
+
+
+def tally(answers, top=4):
+    """The most common answers with counts; the rest folded into one count."""
+    from collections import Counter
+    c = Counter(answers).most_common()
+    s = "  ".join(f"{a} {n:,}" for a, n in c[:top])
+    return s + (f"  … {len(c) - top} more" if len(c) > top else "")
 
 
 def decide(inp, opts):
@@ -270,7 +287,8 @@ def decide(inp, opts):
     if backend == "jev" and not typesafe_key():
         die("no TypeSafe key: set TYPESAFE_API_KEY, or add it to the login Keychain: security add-generic-password -s TYPESAFE_API_KEY -a \"$USER\" -w")
     usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "calls": 0}
-    log(f"deciding {len(items)} pieces with {backend}…")
+    if sys.stderr.isatty():
+        log(f"deciding {len(items)} pieces with {backend}…")
     t = time.time()
     ask_ = question(q, options, opts["-y"], opts["-n"])
     if backend in ("jev", "luna"):
@@ -288,7 +306,8 @@ def decide(inp, opts):
     kinds = options or ["yes", "no", "unsettled"]
     counts = {o: sum(r[1] == o for r in rows) for o in kinds}
     blank = sum(not r[1] for r in rows)
-    log("  ".join(f"{o} {n}" for o, n in counts.items() if n or o in options) + (f"  unanswered {blank}" if blank else ""))
+    log(spent(len(items), "1 question", backend, usage, time.time() - t))
+    log("  " + tally([r[1] for r in rows if r[1]]) + (f"  unanswered {blank:,}" if blank else ""))
     atomic(out.with_suffix(".json"), lambda p: p.write_text(json.dumps(
         {"request_question": ask_, "backend": backend, "pieces": len(items), "seconds": round(time.time() - t, 1),
          "usage": usage, "counts": counts, "unanswered": blank}, indent=2) + "\n"))

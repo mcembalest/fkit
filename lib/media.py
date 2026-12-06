@@ -89,7 +89,8 @@ def narrate(inp, opts):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp); segs = []
         for i, (p, words) in enumerate(parts):
-            log(f"slide {i + 1}/{len(parts)}: {words[:70]}")
+            if sys.stderr.isatty():
+                log(f"slide {i + 1}/{len(parts)}: {words[:70]}")
             slide(p, words, tmp / f"{i}.png")
             subprocess.run(["say", *voice, "-r", rate, "-o", str(tmp / f"{i}.aiff"), words], check=True)
             dur = float(subprocess.run(["ffprobe", "-v", "quiet", "-show_entries", "format=duration", "-of", "csv=p=0",

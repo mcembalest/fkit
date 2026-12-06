@@ -14,7 +14,7 @@ Safety rules, applied everywhere: outputs are written atomically (temp file, the
 a function never writes over its own input, downloads are parsed as data (no pickle), and
 subprocesses get argument lists, never shell strings.
 """
-import json, time
+import json, sys, time
 from pathlib import Path
 
 import cli
@@ -269,6 +269,7 @@ def fit_torch(model, X, y, epochs, seed):
                 out = m(xb); out = out if cls else out.squeeze(1)
                 loss = lossf(out, yb); opt.zero_grad(); loss.backward(); opt.step(); tot += loss.item() * len(idx)
                 bar.update(len(idx), f"loss {tot / (i + len(idx)):.4f}")
+    model["loss"] = tot / len(Xt)
     model["arch"] = arch
     model["state"] = {k: v.detach().cpu().numpy() for k, v in m.state_dict().items()}   # plain arrays
 
@@ -289,7 +290,8 @@ def train(inp, opts):
         model["scale"] = (mu, sd); X = (X - mu) / sd
     if cls and not model["classes"]:
         model["classes"] = [str(i) for i in range(int(y.max()) + 1)]
-    log(f"training {algo} on {meta.get('name')} ({len(X)} examples, {meta['task']})")
+    if sys.stderr.isatty():
+        log(f"training {algo} on {meta.get('name')} ({len(X)} examples, {meta['task']})")
     t0 = time.time()
     if algo in ("mlp", "cnn"):
         fit_torch(model, X, y, epochs, seed)
@@ -304,7 +306,8 @@ def train(inp, opts):
         model["est"] = est.fit(X, y)
     model["train_seconds"] = round(time.time() - t0, 2)
     model["n_train"] = int(len(X))
-    log(f"trained in {model['train_seconds']}s")
+    loss = f", loss {model['loss']:.2f}" if "loss" in model else ""
+    log(f"{algo}: {len(X):,} examples{f', {epochs} epochs' if algo in ('mlp', 'cnn') else ''}{loss}, {model['train_seconds']} s")
     o = out_path(inp, opts, f".{algo}.model")
     import pickle
     def w(t):
@@ -564,6 +567,7 @@ def chart(inp, opts):
         _style(ax, title or f"Most common mistakes · {r['algo']} · true → predicted"); ax.grid(axis="x", color="#eeeeee"); ax.grid(axis="y", visible=False)
         ax.xaxis.get_major_locator().set_params(integer=True)
         ax.tick_params(axis="y", labelsize=8)
+        shown = "most common mistakes, true → predicted:\n" + "\n".join(f"  {n:>4}  {a}" for a, n in pairs[::-1][:5])
     else:
         df = pd.read_csv(inp)
         x, ys, g, agg = opts.get("-x"), [c for c in (opts.get("-y") or "").split(",") if c], opts.get("-g"), opts.get("-a") or ""
@@ -602,6 +606,7 @@ def chart(inp, opts):
             ax.set_xlabel(x, color="#555555", fontsize=9); ax.set_ylabel(ys[0], color="#555555", fontsize=9)
             if g and df[g].nunique() > 1:
                 ax.legend(frameon=False, fontsize=8, loc="lower right")
+            shown = (df.pivot_table(index=x, columns=g, values=ys[0], dropna=False).T if g else df.set_index(x)[[ys[0]]].T)
         else:
             if g or len(ys) > 1:
                 t = (df.pivot_table(index=x, columns=g, values=ys[0], aggfunc="sum").fillna(0) if g else df.set_index(x)[ys[:4]])
@@ -611,14 +616,25 @@ def chart(inp, opts):
                     ax.bar(np.arange(len(t)) + k * w - 0.4 + w / 2, t[c], width=w * 0.92, color=SERIES[k], label=str(c))
                 ax.set_xticks(range(len(t)), [str(v) for v in t.index], rotation=30, ha="right")
                 ax.legend(frameon=False, fontsize=8)
+                shown = t
             else:
                 t = df.sort_values(ys[0], ascending=False).head(15) if not numeric_x else df.sort_values(x)
                 ax.bar([str(v) for v in t[x]], t[ys[0]], color=SERIES[0], width=0.65)
                 ax.tick_params(axis="x", rotation=30)
                 for lab in ax.get_xticklabels():
                     lab.set_ha("right")
+                shown = t.set_index(x)[[ys[0]]]
             ax.set_ylabel(" / ".join(ys[:4]) if not agg or agg == "count" else f"{agg} of {', '.join(ys[:4])}", color="#555555", fontsize=9)
         _style(ax, title)
+        if not isinstance(shown, str):                    # the picture in a few lines of text, for a reader who can't see it
+            what = f"{agg} of {', '.join(ys[:4])}" if agg and agg != "count" else ", ".join(ys[:4])
+            more = f"  (first 8 of {len(shown)})" if len(shown) > 8 else ""
+            shown = shown.head(8).iloc[:, :6].round(2)
+            label = lambda v: "none" if pd.isna(v) else f"{v:,.0f}" if isinstance(v, float) and v == int(v) else str(v)
+            shown.index, shown.columns = [label(v) for v in shown.index], [label(v) for v in shown.columns]
+            shown = f"{kind}: {what} by {x}{f' and {g}' if g else ''}{more}\n" + "\n".join(
+                "  " + l for l in shown.to_string(na_rep="").splitlines())
+    log(shown)
     fig.tight_layout()
     atomic(o, lambda t: fig.savefig(t, format="png"))
     plt.close(fig)

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # fk: run the functions in ./functions.
 #   fk                      list functions
-#   fk <function> [args]    run a function  (fk <function> -h for its usage)
+#   fk <function> [args]    run a function  (fk <function> -h for its usage); the same call done
+#                           before gives its outputs again (--fresh runs it)
 #                           options may come before or after the input; with no input
 #                           and a pipe on stdin, the input is the pipe's last line
 #   fk env                  link every function into bin/ and print the PATH line to add
@@ -9,7 +10,9 @@
 #   fk sig [fn]           signatures: name  input -> returns
 #   fk check a b ...        check that a's return fits b's input, and so on
 #   fk new <name>           create a new function from a template
-#   fk log                  open the run feed: every call, newest first, with what it made
+#   fk log [--since 24h] [--fn F] [--session S] [--running] [--json] [-n 20]
+#                           what ran on this machine, by whom, on what, what it made, what it cost
+#   fk feed                 the same log as a page, newest first, each output in place
 #                           (calls from before recording began are read from Claude Code's transcripts)
 #   fk why <path>           the calls that made a file
 #
@@ -45,6 +48,21 @@ link_bin() {
 
 need_bun() { command -v bun >/dev/null || { echo "bun not found: brew install oven-sh/bun/bun" >&2; exit 1; }; }
 header() { grep -m1 "^# $1:" "$2" | sed "s/^# $1:[[:space:]]*//" || true; }
+# help FN: the header, read out: signature, what it does, options
+help() {
+  local n; n=$(basename "$1" .sh)
+  printf '%s: %s -> %s\n' "$n" "$(header input "$1")" "$(header returns "$1")"
+  sed -nE 's/^# desc:[[:space:]]*//p' "$1" | tr '\n' ' ' | sed 's/ $//' | fold -s -w 88 | sed 's/ $//'; echo
+  sed -nE 's/^# (opt|file|dir|flag):[[:space:]]*//p;' "$1" | awk -F'|' -v kinds="$(sed -nE 's/^# (opt|file|dir|flag):.*/\1/p' "$1" | tr '\n' ' ')" '
+    BEGIN { split(kinds, k, " ") }
+    { for (i = 1; i <= NF; i++) { gsub(/^[ \t]+|[ \t]+$/, "", $i) }
+      kind = k[NR]; arg = kind == "file" ? "file" : kind == "dir" ? "folder" : ""
+      d = ($4 != "") ? $2 ": " $4 : $2; gsub(/,/, "|", d) ; if ($4 == "") d = $2
+      if ($4 != "") { c = $4; gsub(/ *, */, "|", c); d = $2 " (" c ")" }
+      def = ($3 != "" && kind != "flag") ? "   default " $3 : ""
+      printf "  %-3s%-8s%s%s\n", $1, arg, d, def }'
+}
+
 contract() { echo "fk: contract broken: $*" >&2; exit 2; }
 usage_err() { echo "error: $* (fk $(basename "$fn" .sh) -h for usage)" >&2; exit 1; }
 
@@ -71,13 +89,29 @@ is_a() {
 
 case "${1:-}" in
   ""|list|-h|--help)
-    echo "functions:"
+    # one screen: each function's type, by group; NAME -h for the rest
     for f in "$FUNCTIONS"/*.sh; do
       [ -z "$(header old "$f")" ] || continue                 # old names still run, but aren't listed
-      printf "  %-18s %s\n" "$(basename "$f" .sh)" "$(header desc "$f")"
-    done
-    echo; echo "fk <function> [args] | fk log | fk why <path> | fk sig | fk check a b | fk verify | fk new <name> | fk env" ;;
+      g=$(header group "$f"); printf '%s\t%s\t%s -> %s\n' "${g:-other}" "$(basename "$f" .sh)" "$(header input "$f")" "$(header returns "$f")"
+    done | awk -F'\t' '
+      { order = index(" data tables models judgment video machine other ", " " $1 " ")
+        line[order, ++n[order]] = sprintf("%-10s%-14s%s", "", $2, $3); name[order] = $1 }
+      END { for (o in n) os[++k] = o + 0; asort_(os, k)
+            for (i = 1; i <= k; i++) { o = os[i]
+              for (j = 1; j <= n[o]; j++) { l = line[o, j]; if (j == 1) l = sprintf("%-10s", name[o]) substr(l, 11); print l } } }
+      function asort_(a, m,   i, j, t) { for (i = 2; i <= m; i++) for (j = i; j > 1 && a[j-1] > a[j]; j--) { t = a[j]; a[j] = a[j-1]; a[j-1] = t } }'
+    cat <<'EOT'
+
+NAME -h          what it does, its options
+fk log           what ran on this machine: by whom, on what, what it made, what it cost
+fk feed          the same log as a page, with each output in place
+fk why PATH      the calls that made a file
+fk new NAME      write a function (fk sig, fk check, fk verify, fk env)
+EOT
+    ;;
   log)
+    shift; exec "$FK_HOME/lib/calls.py" log "$@" ;;
+  feed)
     "$FK_HOME/lib/calls.py" backfill >/dev/null; open "$("$FK_HOME/lib/calls.py" page)" ;;
   why)
     exec "$FK_HOME/lib/calls.py" why "${2:?usage: fk why <path>}" ;;
@@ -113,7 +147,8 @@ case "${1:-}" in
     while [ $# -gt 0 ]; do
       a=$1; shift
       case $a in
-        -h|--help) exec "$BASH" "$fn" -h ;;
+        -h|--help) help "$fn"; exit 0 ;;
+        --fresh) export FK_FRESH=1 ;;
         -?*) case $takes$flags in *" $a "*) ;; *) usage_err "unknown option $a" ;; esac
              case $takes in
                *" $a "*) [ $# -gt 0 ] || usage_err "$a needs a value"; opts+=("$a" "$1"); shift ;;
@@ -146,6 +181,18 @@ case "${1:-}" in
     # carries only the returned path(s) and everything else goes to stderr.
     rec=$(mktemp); trap 'rm -f "$rec"' EXIT
     if [ -t 1 ] || [ "${FK_LOG:-}" = 1 ]; then tty=1; else tty=0; fi
+    if [ "${FK_CALLS:-}" != off ]; then
+      # The same call (same code, same input content, same options) done before: its outputs, unless
+      # --fresh. Running in another shell right now: wait for it, then take its outputs.
+      plan=$("$FK_HOME/lib/calls.py" begin "$fn" "$$" "$in" ${opts[@]+"${opts[@]}"}) || plan=run
+      if [ "${plan%%$'\t'*}" = reuse ]; then
+        { read -r first; while IFS= read -r p; do printf '%s\n' "$p" >> "$rec"; done; } <<< "$plan"
+        msg="reused: the same call ran ${first#reuse$'\t'} (--fresh runs it again)"
+        if [ $tty = 1 ]; then echo "$msg"; sed 's/^/output: /' "$rec"; else echo "$msg" >&2; cat "$rec"; fi
+        while IFS= read -r p; do is_a "$p" "$returns" || contract "reused $p, which is not a $returns"; done < "$rec"
+        exit 0
+      fi
+    fi
     set +e; t0=${EPOCHREALTIME:-$(date +%s)}
     "$BASH" "$fn" "$@" | while IFS= read -r l || [ -n "$l" ]; do
       case $l in
@@ -157,8 +204,10 @@ case "${1:-}" in
     status=${PIPESTATUS[0]}
     set -e
     if [ "${FK_CALLS:-}" != off ]; then               # record the call in the background: a pipe never waits on it
+      note="${FK_CALLS:-$HOME/.local/state/fkit/calls.jsonl}"; note="$(dirname "$note")/running/$$"
+      [ ! -e "$note.json" ] || mv "$note.json" "$note.ended"
       keep=$(mktemp); cp "$rec" "$keep"
-      ( "$FK_HOME/lib/calls.py" record "$fn" "$status" "$t0" "$in" "${matched:-}" "$returns" "$keep" ${opts[@]+"${opts[@]}"} \
+      ( FK_PID=$$ "$FK_HOME/lib/calls.py" record "$fn" "$status" "$t0" "$in" "${matched:-}" "$returns" "$keep" ${opts[@]+"${opts[@]}"} \
           && "$FK_HOME/lib/calls.py" page >/dev/null; rm -f "$keep" ) >/dev/null 2>&1 </dev/null &
     fi
     [ "$status" -eq 0 ] || exit "$status"

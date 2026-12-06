@@ -2,6 +2,7 @@
 # desc: Two CSVs side by side: matched on a key column (-k), or row by row when there is none.
 # input: csv
 # returns: csv
+# group: tables
 # file:  -w | With (the other CSV)
 # opt:  -k | Key column |
 # opt:  -c | Columns to take (default: all) |

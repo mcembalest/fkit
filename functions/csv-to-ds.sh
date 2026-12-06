@@ -2,6 +2,7 @@
 # desc: A CSV as a dataset; the target column (default: last) is the label. Free text becomes TF-IDF word features.
 # input: csv
 # returns: dataset
+# group: data
 # opt:  -t | Target column |
 # opt:  -c | Feature columns (default: all others) |
 # file:  -T | Test CSV (instead of a random split)

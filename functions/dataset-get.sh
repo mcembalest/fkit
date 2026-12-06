@@ -3,5 +3,6 @@
 # input: text
 # from: web
 # returns: dataset
+# group: data
 # file:  -o | Save to
 exec "$(dirname "$0")/../lib/data.py" "$0" "$@"

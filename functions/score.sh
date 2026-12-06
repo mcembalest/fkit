@@ -3,4 +3,5 @@
 # input: folder/chunks|json/shuffle-run
 # file: -p | Order
 # returns: text/json
+# group: video
 exec "$(dirname "$0")/../lib/data.py" "$0" "$@"

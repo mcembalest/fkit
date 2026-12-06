@@ -2,6 +2,7 @@
 # desc: Every *.metrics.json under a folder, ranked in one table.
 # input: folder/metrics
 # returns: csv
+# group: models
 # file:  -o | Save to
 # With no folder: everything under FK_DATA, where results go.
 args=("$@"); have=0
