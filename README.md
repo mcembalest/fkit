@@ -8,8 +8,9 @@ path, so the data stays out of the agent's context. Every call lands in a feed. 
 
 ```
 git clone https://github.com/mcembalest/fkit ~/fkit
-~/fkit/fk env > /dev/null                                # link each function into ~/fkit/bin
-echo 'export PATH="$HOME/fkit/bin:$PATH"' >> ~/.zshenv   # agents' shells read .zshenv
+~/fkit/fk env > /dev/null    # link each function into ~/fkit/bin
+# agents' shells read .zshenv
+echo 'export PATH="$HOME/fkit/bin:$PATH"' >> ~/.zshenv
 ```
 
 ```
@@ -25,12 +26,14 @@ output: train.profile.json
 Banking77: 13,083 bank-customer messages, each labelled by a person with one of 77 intents.
 
 ```
-u=https://raw.githubusercontent.com/PolyAI-LDN/task-specific-datasets/master/banking_data
-curl -sLO "$u/{train,test}.csv"
+gh=https://raw.githubusercontent.com/PolyAI-LDN
+curl -sLO "$gh/task-specific-datasets/master/banking_data/{train,test}.csv"
 profile train.csv
-decide -s text -f triage.json -b 160 train.csv     # 10,003 messages, 4 questions each: 12 s, $0.20
+# 10,003 messages, 4 questions each: 12 s, $0.20
+decide -s text -f triage.json -b 160 train.csv
 chart -x topic -y urgent,fraud -a mean train.decide.csv
-rows -w "fraud > 0.7" -s fraud train.decide.csv    # 534 messages; 96% fraud by the human labels
+# 534 messages; 96% are fraud by the human labels
+rows -w "fraud > 0.7" -s fraud train.decide.csv
 ```
 
 [triage.json](docs/examples/triage.json)
@@ -41,16 +44,19 @@ rows -w "fraud > 0.7" -s fraud train.decide.csv    # 534 messages; 96% fraud by 
 
 ```
 ds=$(csv-to-ds -t category -c text -T test.csv train.csv)
+# 16 models, 32 s
 for n in 300 1000 3000 0; do
   s=$(ds-sample -n $n -t 0 -o runs/n$n.npz $ds)
   for a in linear knn forest mlp; do
     train -a $a -e 10 $s | evaluate
   done
-done                                               # 16 models, 32 s
-intents=$(jq -r '.columns.category.values|keys|join(",")' train.profile.json)
+done
+intents=$(jq -r '.columns.category.values|keys|join(",")' \
+  train.profile.json)
 decide -s text -c "$intents" -o runs/jev.csv \
   -q "Which of these does the customer want help with?" test.csv
-evaluate -t category -n jev runs/jev.csv          # no training: 84%
+# no training: 84%
+evaluate -t category -n jev runs/jev.csv
 leaderboard runs
 chart -x n_train -y accuracy -g algo runs/leaderboard.csv
 ```
@@ -62,8 +68,9 @@ chart -x n_train -y accuracy -g algo runs/leaderboard.csv
 ```
 predict runs/n0.mlp.model
 join -w runs/n0.mlp.predictions.csv -c pred_label runs/jev.csv
+# agree on 76% of messages, 97.7% correct
 rows -w "answer == pred_label" runs/jev.join.csv |
-  evaluate -t category -n agree -o agree.metrics.json   # 76% of messages, 97.7% correct
+  evaluate -t category -n agree -o agree.metrics.json
 chart runs/n0.mlp.metrics.json
 narrate story.txt
 ```
@@ -100,18 +107,31 @@ fk new name        # functions/name.sh, from a template
 ## Functions
 
 ```
-data      dataset-get  text -> dataset     ds-sample           dataset -> dataset
-          csv-to-ds    csv -> dataset      ds-info             dataset -> text/json
-tables    profile      csv -> json/profile                rows      csv -> csv (filter, sort, columns)
-          join         csv -> csv                         chart     csv|json/metrics -> image
-models    train        dataset -> model    evaluate            model|csv -> json/metrics
-          leaderboard  folder/metrics -> csv
-          predict      model -> csv
-judgment  decide       csv|file|folder -> csv/answers    a decision model: yes/no or a choice, with probabilities
-          ask          csv|file|folder -> csv/answers    a fresh model: one line per piece
-machine   activity ai-spend battery-log power-log left-running  text -> csv   (this Mac: processes, Claude Code spend, battery)
-video     narrate      file -> video (a script of "picture | words")
-other     chunk shuffle render reorder score: cut a video, CSV or file into pieces, scramble and restore them
+data       dataset-get   text -> dataset
+           csv-to-ds     csv -> dataset
+           ds-sample     dataset -> dataset
+           ds-info       dataset -> text/json
+tables     profile       csv -> json/profile
+           rows          csv -> csv
+           join          csv -> csv
+           chart         csv|json/metrics -> image
+models     train         dataset -> model
+           evaluate      model|csv -> json/metrics
+           predict       model -> csv
+           leaderboard   folder/metrics -> csv
+judgment   decide        csv|file|folder -> csv/answers
+           ask           csv|file|folder -> csv/answers
+video      narrate       file -> video
+           chunk         video|csv|file -> folder/chunks/same
+           shuffle       video|csv|file|folder/chunks -> same
+           render        folder/chunks/video -> same
+           reorder       folder/chunks/video -> video
+           score         folder/chunks -> text/json
+machine    activity      text -> csv
+           ai-spend      text -> csv
+           battery-log   text -> csv
+           power-log     text -> csv
+           left-running  text -> csv
 ```
 
 ```
