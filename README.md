@@ -36,10 +36,10 @@ output: train.profile.json
 ```
 $ fk log                                   # goal: the agents' view (not built yet)
 last hour: 41 calls, 5 sessions
-running  train -a mlp runs/n0.npz          3f2a inbox      2m   cpu 340%
-done     decide -f triage.json train.csv   3f2a inbox      12s  $0.20  → train.decide.csv
-done     chart runs/leaderboard.csv        9c1e report     1s          → leaderboard.png
-reuse    evaluate runs/n0.mlp.model        9c1e report     40m ago     → n0.mlp.metrics.json
+running  train -a mlp runs/n0.npz          3f2a inbox    2m   cpu 340%
+done     decide -f triage.json train.csv   3f2a inbox    12s  $0.20  → train.decide.csv
+done     chart runs/leaderboard.csv        9c1e report   1s          → leaderboard.png
+reuse    evaluate runs/n0.mlp.model        9c1e report   40m ago     → n0.mlp.metrics.json
 
 $ fk why train.decide.png                  # built
 train.decide.png  ←  chart -x topic -y urgent,fraud -a mean
