@@ -2,9 +2,19 @@
 
 Agents increasingly work by writing code: bash in Claude Code and Codex, and
 [Code Mode](https://blog.cloudflare.com/code-mode/) for tools
-([Anthropic](https://www.anthropic.com/engineering/code-execution-with-mcp)). fkit is a set of
-functions for them to call there. Each takes a file, writes its result beside it, and prints the
-path, so the data stays out of the agent's context. Every call lands in a feed. macOS.
+([Anthropic](https://www.anthropic.com/engineering/code-execution-with-mcp)). One machine may run
+many of them at once.
+
+fkit gives them typed functions to call from that code, and keeps a log of every function
+application on the machine: what ran, on what, by which agent, what it made, what it cost. Any
+agent can read the log in a few lines to answer:
+
+- Is someone already doing this?
+- Who made this file, and from what?
+- What is running now, and whose is it?
+- Has this exact call run before?
+
+macOS.
 
 ```
 git clone https://github.com/mcembalest/fkit ~/fkit
@@ -20,6 +30,28 @@ $ profile train.csv
   category: 77 values, most common card_payment_fee_charged 2%, …
 output: train.profile.json
 ```
+
+## The log
+
+```
+$ fk log                                   # goal: the agents' view (not built yet)
+last hour: 41 calls, 5 sessions
+running  train -a mlp runs/n0.npz          3f2a inbox      2m   cpu 340%
+done     decide -f triage.json train.csv   3f2a inbox      12s  $0.20  → train.decide.csv
+done     chart runs/leaderboard.csv        9c1e report     1s          → leaderboard.png
+reuse    evaluate runs/n0.mlp.model        9c1e report     40m ago     → n0.mlp.metrics.json
+
+$ fk why train.decide.png                  # built
+train.decide.png  ←  chart -x topic -y urgent,fraud -a mean
+└─ train.decide.csv  ←  decide -s text -f triage.json -b 160
+   └─ train.csv
+
+$ fk log --json --since 1h --fn train      # goal
+```
+
+`fk log` today opens the same log as a feed for people, with each output in place:
+
+<img src="docs/log.png" width="480">
 
 ## Triage an inbox
 
@@ -80,15 +112,6 @@ narrate story.txt
 [![The narrated video](docs/inbox.gif)](docs/inbox.mp4)
 
 [Video with sound](docs/inbox.mp4)
-
-## Run feed
-
-```
-fk log             # every call, newest first, with what it made
-fk why model.npz   # the calls that made a file
-```
-
-<img src="docs/log.png" width="480">
 
 ## Write a function
 
