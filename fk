@@ -4,8 +4,8 @@
 #   fk <function> [args]    run a function  (fk <function> -h for its usage)
 #                           options may come before or after the input; with no input
 #                           and a pipe on stdin, the input is the pipe's last line
-#   fk env                  link every function into bin/ and print the PATH line:
-#                           eval "$(~/fkit/fk env)" makes each one a plain command
+#   fk env                  link every function into bin/ and print the PATH line to add
+#                           to ~/.zshenv, which makes each one a plain command
 #   fk sig [fn]           signatures: name  input -> returns
 #   fk check a b ...        check that a's return fits b's input, and so on
 #   fk new <name>           create a new function from a template
