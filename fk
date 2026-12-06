@@ -104,7 +104,7 @@ case "${1:-}" in
       [ -z "$(header old "$f")" ] || continue                 # old names still run, but aren't listed
       g=$(header group "$f"); printf '%s\t%s\t%s -> %s\n' "${g:-other}" "$(basename "$f" .sh)" "$(header input "$f")" "$(header returns "$f")"
     done | awk -F'\t' '
-      { order = index(" data tables models judgment video machine other ", " " $1 " ")
+      { order = index(" mine data tables models judgment video machine other ", " " $1 " ")
         line[order, ++n[order]] = sprintf("%-10s%-14s%s", "", $2, $3); name[order] = $1 }
       END { for (o in n) os[++k] = o + 0; asort_(os, k)
             for (i = 1; i <= k; i++) { o = os[i]

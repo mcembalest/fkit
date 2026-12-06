@@ -355,15 +355,20 @@ def why(path):
 
 # ---- history from before calls were recorded ----------------------------------------------------
 HISTORY = CALLS.with_name("history.jsonl")
-OLD_NAMES = ["frame-shuffle", "shuffle-render", "shuffle-report", "shuffle-score", "submission-render"]
-SKIP = re.compile(r"hackathon", re.I)          # never surfaced (see the user's boundaries)
+# Commands, outputs or folders matching any line of this file (a regex per line) are never read from transcripts.
+PRIVATE = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "fkit" / "private"
+try:
+    _pats = [l.strip() for l in PRIVATE.read_text().splitlines() if l.strip() and not l.startswith("#")]
+except OSError:
+    _pats = []
+SKIP = re.compile("|".join(f"(?:{p})" for p in _pats) if _pats else r"(?!)", re.I)
 
 
 def backfill():
     """Every Bash command in ~/.claude/projects that ran an fk function, with what it printed.
     An output is a printed line, or an -o value, that names a file still on disk."""
     fdir = Path(__file__).resolve().parent.parent / "functions"
-    names = sorted({f.stem for f in fdir.glob("*.sh")} | set(OLD_NAMES), key=len, reverse=True)
+    names = sorted({f.stem for f in fdir.glob("*.sh")}, key=len, reverse=True)
     alt = "|".join(map(re.escape, names))
     via_fk = re.compile(rf"(?:\bfk(?:\.sh)?\s+|fkit/bin/)({alt})(?![\w./-])")
     bare = re.compile(rf"(?:^|[|;&(]\s*|\n\s*)({alt})(?![\w./-])")    # only once fkit/bin is on PATH
@@ -376,6 +381,8 @@ def backfill():
         return list(dict.fromkeys(found))
     recs = []
     for f in sorted(Path.home().glob(".claude/projects/*/*.jsonl")):
+        if SKIP.search(str(f)):              # a project folder named by a private pattern
+            continue
         uses = {}
         for line in open(f, errors="replace"):
             if '"tool_' not in line:
@@ -392,7 +399,7 @@ def backfill():
                     continue
                 if b.get("type") == "tool_use" and b.get("name") == "Bash":
                     cmd = (b.get("input") or {}).get("command", "")
-                    if "fk" in cmd and invoked(cmd) and not SKIP.search(cmd):
+                    if "fk" in cmd and invoked(cmd) and not SKIP.search(cmd) and not SKIP.search(d.get("cwd") or ""):
                         uses[b.get("id")] = (d.get("timestamp"), d.get("cwd") or "/", cmd, d.get("sessionId", ""))
                 elif b.get("type") == "tool_result" and b.get("tool_use_id") in uses:
                     ts, cwd, cmd, sid = uses.pop(b["tool_use_id"])
