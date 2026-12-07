@@ -14,7 +14,13 @@
 #                           what ran on this machine, by whom, on what, what it made, what it cost
 #   fk feed                 the same log as a page, newest first, each output in place
 #                           (calls from before recording began are read from Claude Code's transcripts)
-#   fk why <path>           the calls that made a file
+#   fk why <path>           the calls that made a file (or the agent's blocks of code that did)
+#   fk blocks [--since 24h] [--all] [--json]
+#                           every block of code agents ran (from Claude Code's transcripts): what it read,
+#                           what it made, its type; by default those that made or failed something
+#   fk block ID             one block: command, inputs, outputs, signature
+#   fk scripts              scripts agents wrote and ran again, outside any repository
+#   fk keep SCRIPT NAME     make one a function: functions/NAME.sh, its header read from its runs
 #
 # Every call that returns a path is recorded (FK_CALLS, default ~/.local/state/fkit/calls.jsonl;
 # FK_CALLS=off records nothing).
@@ -117,7 +123,9 @@ NAME -h          what it does, its options
 fk log           what ran on this machine: by whom, on what, what it made, what it cost
                  (--running, --since 1h, --fn NAME, --session ID, --json)
 fk feed          the same log as a page, with each output in place
-fk why PATH      the calls that made a file
+fk why PATH      the calls, or blocks of code, that made a file
+fk blocks        every block of code agents ran: what it read, what it made (fk block ID)
+fk scripts       scripts agents wrote and reran outside any repo; fk keep SCRIPT NAME names one
 fk new NAME      write a function (fk sig, fk check, fk verify, fk env)
 EOT
     ;;
@@ -125,8 +133,12 @@ EOT
     shift; exec "$FK_HOME/lib/calls.py" log "$@" ;;
   feed)
     "$FK_HOME/lib/calls.py" backfill >/dev/null; open "$("$FK_HOME/lib/calls.py" page)" ;;
-  why)
-    exec "$FK_HOME/lib/calls.py" why "${2:?usage: fk why <path>}" ;;
+  why)    # a function's call made it, else a block of code an agent ran
+    "$FK_HOME/lib/calls.py" why "${2:?usage: fk why <path>}" 2>/dev/null || exec "$FK_HOME/lib/blocks.py" why "$2" ;;
+  blocks|scripts|keep)
+    [ "$1" = blocks ] && shift; exec "$FK_HOME/lib/blocks.py" "${@:-list}" ;;
+  block)
+    exec "$FK_HOME/lib/blocks.py" show "${2:?usage: fk block ID}" ;;
   env)
     link_bin; printf 'export PATH="%s:$PATH"\n' "$BIN" ;;
   sig|check)
