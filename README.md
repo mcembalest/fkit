@@ -34,6 +34,7 @@ data      csv-to-ds     csv -> dataset
 tables    chart         csv|json/metrics -> image
           group         csv|parquet -> csv
           join          csv|parquet -> csv
+          map           folder -> csv
           profile       csv|parquet -> json/profile
           rows          csv|parquet -> csv
 models    evaluate      model|csv -> json/metrics
