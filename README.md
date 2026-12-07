@@ -32,9 +32,10 @@ data      csv-to-ds     csv -> dataset
           ds-info       dataset -> text/json
           ds-sample     dataset -> dataset
 tables    chart         csv|json/metrics -> image
-          join          csv -> csv
-          profile       csv -> json/profile
-          rows          csv -> csv
+          group         csv|parquet -> csv
+          join          csv|parquet -> csv
+          profile       csv|parquet -> json/profile
+          rows          csv|parquet -> csv
 models    evaluate      model|csv -> json/metrics
           leaderboard   folder/metrics -> csv
           predict       model -> csv

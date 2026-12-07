@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["numpy>=2", "pandas>=2", "scikit-learn>=1.5", "torch>=2.5", "matplotlib>=3.9"]
+# dependencies = ["numpy>=2", "pandas>=2", "pyarrow>=15", "scipy>=1.11", "scikit-learn>=1.5", "torch>=2.5", "matplotlib>=3.9"]
 # ///
 """Invariants of the data functions (run by fk verify): splits never overlap, scaling and PCA learn
 from the training split only, a seed fixes the result, samples have the sizes asked for;
@@ -113,6 +113,10 @@ def test_tables_profile_rows_join():
     t.write_text("id,topic,p\n" + "".join(f"{i},{'ab'[i % 2]},{i / 10}\n" for i in range(10)))
     prof = json.loads(fk("profile", t).read_text())
     assert prof["rows"] == 10 and prof["columns"]["topic"]["values"] == {"a": 5, "b": 5}, prof
+    flags = TMP / "flags.csv"  # True/False is a category, and a column with no values has no numbers
+    flags.write_text("ok,empty\n" + "True,\n" * 3 + "False,\n")
+    cols = json.loads(fk("profile", flags).read_text())["columns"]
+    assert cols["ok"]["values"] == {"False": 1, "True": 3} and cols["empty"] == {"missing": 4, "distinct": 0, "kind": "number"}, cols
     got = pd.read_csv(fk("rows", "-w", "p > 0.5", "-s", "p", "-c", "id,p", t))
     assert got["id"].tolist() == [9, 8, 7, 6] and list(got.columns) == ["id", "p"]
     other = TMP / "o.csv"; other.write_text("id,score\n" + "".join(f"{9 - i},{i}\n" for i in range(10)))
@@ -120,6 +124,28 @@ def test_tables_profile_rows_join():
     assert (by_key["score"] == 9 - by_key["id"]).all(), "matched on the key"
     by_row = pd.read_csv(fk("join", "-w", other, "-c", "score", "-o", TMP / "j2.csv", t))
     assert by_row["score"].tolist() == list(range(10)), "row by row"
+
+
+def test_group_aggregates_pivots_and_reads_parquet():
+    t = TMP / "trials.csv"                 # 2 runs x 3 tasks x 2 attempts; run b passes everything, a passes task x only
+    t.write_text("run,task,passed,cost\n" + "".join(f"{r},{k},{r == 'b' or k == 'x'},{i}\n"
+                                                    for i, (r, k) in enumerate((r, k) for r in "ab" for k in "xyz" for _ in "12")))
+    by = pd.read_csv(fk("group", "-g", "run", "-a", "n=count, pass=mean(passed), cost=sum(cost)", t))
+    assert by.to_dict("list") == {"run": ["a", "b"], "n": [6, 6], "pass": [1 / 3, 1.0], "cost": [15, 51]}, by
+    wide = pd.read_csv(fk("group", "-g", "task", "-p", "run", "-a", "mean(passed)", "-o", TMP / "wide.csv", t))
+    assert list(wide.columns) == ["task", "a", "b"] and wide.a.tolist() == [1, 0, 0], wide
+    diff = pd.read_csv(fk("rows", "-e", "gap = b - a", "-s", "gap", "-o", TMP / "gap.csv", TMP / "wide.csv"))
+    assert diff.gap.tolist() == [1, 1, 0], diff
+    s = TMP / "pairs.csv"
+    s.write_text("B,x,y\n" + "".join(f"p,{i},{i * i}\nq,{i},{-i}\n" for i in range(5)))
+    rho = pd.read_csv(fk("group", "-g", "B", "-a", "rho=spearman(x,y), r=corr(x,y)", s))
+    assert np.allclose(rho.rho, [1, -1]) and np.isclose(rho.r.iloc[1], -1), rho
+    pq = TMP / "t.parquet"                 # a null stays "not recorded": it is skipped, never read as 0
+    pd.DataFrame({"g": ["a", "a", "b"], "v": [1.0, None, 3.0], "ok": [True, None, False]}).to_parquet(pq)
+    got = pd.read_csv(fk("group", "-g", "g", "-a", "n=count, v=mean(v), ok=mean(ok)", pq))
+    assert got.v.tolist() == [1.0, 3.0] and got.ok.tolist() == [1.0, 0.0] and got.n.tolist() == [2, 1], got
+    overall = pd.read_csv(fk("group", "-a", "n=count, cost=max(cost)", "-o", TMP / "all.csv", t))
+    assert overall.to_dict("list") == {"n": [12], "cost": [11]}, overall
 
 
 def test_evaluate_scores_a_csv_of_answers():

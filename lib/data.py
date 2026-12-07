@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["numpy>=2", "pandas>=2", "scikit-learn>=1.5", "torch>=2.5", "matplotlib>=3.9"]
+# dependencies = ["numpy>=2", "pandas>=2", "pyarrow>=15", "scipy>=1.11", "scikit-learn>=1.5", "torch>=2.5", "matplotlib>=3.9"]
 # ///
 """FKit's data functions: datasets, models, tables and plots.
 
@@ -451,17 +451,132 @@ def leaderboard(inp, opts):
     return atomic(o, lambda t: df.to_csv(t, index=False))
 
 
-# ---- tables: a first look, and a picture ----------------------------------------------------
+# ---- tables: a first look, groups, and a picture -------------------------------------------
+TABLE = (".csv", ".tsv", ".parquet")
+
+
+def read_table(p):
+    """A CSV, TSV or Parquet file as a DataFrame. Parquet keeps its types: booleans, timestamps, and nulls that mean
+    "not recorded"."""
+    import pandas as pd
+    if Path(p).suffix.lower() not in TABLE:
+        die(f"not a table (.csv, .tsv, .parquet): {p}")
+    need_file(p, "table")
+    if p.lower().endswith(".parquet"):
+        return pd.read_parquet(p)
+    return pd.read_csv(p, sep="\t" if p.lower().endswith(".tsv") else ",")
+
+
+def _columns(df, names, what="column"):
+    if bad := [c for c in names if c not in df.columns]:
+        die(f"no {what} {', '.join(bad)}; columns: {', '.join(map(str, df.columns))}")
+
+
+def add_columns(df, exprs):
+    """New columns from expressions over the others: "gap = b - a; ratio = gpt / claude"."""
+    for e in (x.strip() for x in (exprs or "").split(";")):
+        if not e:
+            continue
+        if "=" not in e:
+            die(f"-e {e!r}: write name = expression")
+        try:
+            df = df.eval(e, engine="python")
+        except Exception as err:
+            die(f"-e {e!r}: {err}")
+    return df
+
+
+def _numeric(s):
+    """Booleans as 1/0 (nulls stay null), so mean(passed) is a pass rate."""
+    import pandas as pd
+    if pd.api.types.is_bool_dtype(s) or (s.dtype == object and set(s.dropna().unique()) <= {True, False}):
+        return s.map({True: 1.0, False: 0.0, "True": 1.0, "False": 0.0})
+    return s
+
+
+AGG1 = {"mean", "median", "sum", "min", "max", "std", "nunique", "first", "last", "count"}
+AGG2 = {"corr", "spearman"}
+
+
+def _aggregates(spec_, df):
+    """ "n=count, pass=mean(passed), rho=spearman(x,y)" -> [(name, fn, [cols])]. A name defaults to fn_col."""
+    import re
+    out = []
+    for part in re.split(r",\s*(?![^()]*\))", spec_ or "count"):
+        m = re.fullmatch(r"\s*(?:(\w+)\s*=\s*)?(\w+)\s*(?:\(([^)]*)\))?\s*", part)
+        if not m:
+            die(f"-a {part!r}: write name=fn(column), e.g. pass=mean(passed)")
+        name, fn, args = m[1], m[2], [a.strip() for a in (m[3] or "").split(",") if a.strip()]
+        if fn not in AGG1 | AGG2:
+            die(f"-a {part!r}: unknown {fn}; one of {', '.join(sorted(AGG1 | AGG2))}")
+        if fn in AGG2 and len(args) != 2 or fn in AGG1 - {"count"} and len(args) != 1:
+            die(f"-a {part!r}: {fn} takes {2 if fn in AGG2 else 1} column{'s' * (fn in AGG2)}")
+        _columns(df, args)
+        out.append((name or "_".join([fn] + args), fn, args))
+    return out
+
+
+def _apply(g, aggs):
+    import pandas as pd
+    row = {}
+    for name, fn, args in aggs:
+        if fn == "count":
+            row[name] = len(g) if not args else int(g[args[0]].notna().sum())
+        elif fn in AGG2:
+            x, y = _numeric(g[args[0]]), _numeric(g[args[1]])
+            ok = x.notna() & y.notna()
+            row[name] = x[ok].corr(y[ok], method="spearman" if fn == "spearman" else "pearson") if ok.sum() > 1 else None
+        else:
+            col = g[args[0]]
+            row[name] = getattr(col if fn in ("nunique", "first", "last") else _numeric(col), fn)()
+    return pd.Series(row)
+
+
+def group(inp, opts):
+    """One row per group with aggregates; -p turns one key's values into columns, for paired comparisons."""
+    import pandas as pd
+    df = add_columns(read_table(inp), opts.get("-e"))
+    if opts.get("-w"):
+        try:
+            df = df.query(opts["-w"], engine="python")
+        except Exception as e:
+            die(f"-w {opts['-w']!r}: {e}")
+    keys = [c.strip() for c in (opts.get("-g") or "").split(",") if c.strip()]
+    pivot = (opts.get("-p") or "").strip()
+    _columns(df, keys + ([pivot] if pivot else []))
+    aggs = _aggregates(opts.get("-a"), df)
+    by = keys + ([pivot] if pivot else [])
+    if by:
+        out = df.groupby(by, dropna=False, sort=True).apply(_apply, aggs, include_groups=False).reset_index()
+    else:
+        out = _apply(df, aggs).to_frame().T
+    if pivot:
+        names = [a[0] for a in aggs]
+        out = out.pivot_table(index=keys or None, columns=pivot, values=names, aggfunc="first", dropna=False)
+        out.columns = [str(v) if len(names) == 1 else f"{n}:{v}" for n, v in out.columns]
+        out = out.reset_index() if keys else out.reset_index(drop=True)
+    out = out.infer_objects()
+    if opts.get("-s"):
+        c = opts["-s"].lstrip("+"); _columns(out, [c])
+        out = out.sort_values(c, ascending=opts["-s"].startswith("+"))
+    log(f"{len(out):,} group{'s' * (len(out) != 1)} from {len(df):,} rows")
+    log(out.head(20).to_string(index=False, max_colwidth=40, float_format=lambda v: f"{v:.4g}"))
+    o = out_path(inp, opts, ".group.csv")
+    return atomic(o, lambda t: out.to_csv(t, index=False))
+
+
 def profile(inp, opts):
     """Each column of a CSV: its kind, gaps, distinct values, common values, and numbers or text lengths."""
     import pandas as pd
-    need_file(inp, "csv")
-    df = pd.read_csv(inp)
+    df = read_table(inp)
     cols, lines = {}, []
     for c in df.columns:
         s = df[c]; n_u = int(s.nunique())
         info = {"missing": int(s.isna().sum()), "distinct": n_u}
-        if pd.api.types.is_numeric_dtype(s):
+        number = pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)  # True/False is a category
+        if number and not s.notna().any():
+            info["kind"] = "number"; desc = "number, no values"
+        elif number:
             q = s.describe()
             info.update(kind="number", min=float(q["min"]), median=float(s.median()), mean=round(float(q["mean"]), 4), max=float(q["max"]))
             desc = f"number {info['min']:g} to {info['max']:g}, median {info['median']:g}"
@@ -496,10 +611,8 @@ def profile(inp, opts):
 
 
 def rows(inp, opts):
-    """The rows of a CSV that meet a condition, sorted, with chosen columns: a queue to work through."""
-    import pandas as pd
-    need_file(inp, "csv")
-    df = pd.read_csv(inp); total = len(df)
+    """The rows of a table that meet a condition, sorted, with chosen and computed columns: a queue to work through."""
+    df = add_columns(read_table(inp), opts.get("-e")); total = len(df)
     if opts.get("-w"):
         try:
             df = df.query(opts["-w"], engine="python")
@@ -527,8 +640,7 @@ def rows(inp, opts):
 def join(inp, opts):
     """Two CSVs side by side: matched on a key column, or row by row when there is none."""
     import pandas as pd
-    need_file(inp, "csv"); need_file(opts.get("-w") or "", "csv")
-    a, b = pd.read_csv(inp), pd.read_csv(opts["-w"])
+    a, b = read_table(inp), read_table(opts.get("-w") or "")
     take = [c.strip() for c in (opts.get("-c") or "").split(",") if c.strip()] or list(b.columns)
     key = opts.get("-k")
     if bad := [c for c in take + ([key] if key else []) if c not in b.columns]:

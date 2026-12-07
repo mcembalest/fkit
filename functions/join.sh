@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # desc: Two CSVs side by side: matched on a key column (-k), or row by row when there is none.
-# input: csv
+# input: csv|parquet
 # returns: csv
 # group: tables
 # file:  -w | With (the other CSV)

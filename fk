@@ -71,7 +71,7 @@ usage_err() { echo "error: $* (fk $(basename "$fn" .sh) -h for usage)" >&2; exit
 # exts TYPE: the extensions a path of that type may have (none: any)
 exts() {
   case ${1%%/*} in
-    dataset) echo npz ;; model) echo model ;; csv) echo "csv tsv" ;; json) echo json ;;
+    dataset) echo npz ;; model) echo model ;; csv) echo "csv tsv" ;; parquet) echo parquet ;; json) echo json ;;
     video) echo "mp4 mov m4v mkv webm avi" ;; image) [ "$1" = image/gif ] && echo gif || echo "png jpg jpeg gif webp" ;;
   esac
 }
@@ -91,6 +91,7 @@ is_a() {
                                             *:png|*:jpg|*:jpeg|*:gif|*:heic|*:tif|*:tiff|*:webp|*:bmp) ;; *) false ;; esac ;;
     json)    [ -f "$p" ] && [ "$ext" = json ] ;;
     csv)     [ -f "$p" ] && case $ext in csv|tsv) ;; *) false ;; esac ;;
+    parquet) [ -f "$p" ] && [ "$ext" = parquet ] ;;
     dataset) [ -f "$p" ] && [ "$ext" = npz ] ;;
     model)   [ -f "$p" ] && [ "$ext" = model ] ;;
     *)       [ -e "$p" ] ;;
