@@ -148,6 +148,18 @@ def test_group_aggregates_pivots_and_reads_parquet():
     assert overall.to_dict("list") == {"n": [12], "cost": [11]}, overall
 
 
+def test_paired_comparison_on_hyphenated_keys():
+    t = TMP / "runs.csv"                   # run ids as pivoted column names are not identifiers; no backticks needed
+    t.write_text("run_id,task,r\n" + "".join(f"r-1,{k},{v}\nr-2,{k},{w}\n" for k, v, w in
+                                            [("a", 1, 0), ("b", 1, 1), ("c", 0, 1), ("d", 1, 0), ("e", 1, 1)]))
+    wide = fk("group", "-g", "task", "-p", "run_id", "-a", "mean(r)", "-o", TMP / "pw.csv", t)
+    gaps = fk("rows", "-e", "gap = r-1 - r-2", "-w", "gap == gap", "-o", TMP / "pg.csv", wide)
+    s = pd.read_csv(fk("group", "-a", "n=count, D=mean(gap), h=ci95(gap)", "-o", TMP / "ps.csv", gaps))
+    from scipy.stats import t as student
+    assert s.n.tolist() == [5] and s.n.dtype.kind == "i" and s.D.iloc[0] == 0.2, s
+    assert np.isclose(s.h.iloc[0], student.ppf(0.975, 4) * np.std([1, 0, -1, 1, 0], ddof=1) / 5 ** 0.5), s
+
+
 def test_evaluate_scores_a_csv_of_answers():
     a = TMP / "ans.csv"
     a.write_text("truth,answer\nx,x\nx,y\ny,y\ny,y\n")

@@ -472,6 +472,25 @@ def _columns(df, names, what="column"):
         die(f"no {what} {', '.join(bad)}; columns: {', '.join(map(str, df.columns))}")
 
 
+def quoted(expr, columns):
+    """An expression with column names that are not identifiers (r-20261206-1939, gpt-6.2-sol) in backticks, as
+    pandas needs them; names already in backticks are left alone."""
+    import re
+    names = sorted((str(c) for c in columns if not str(c).isidentifier()), key=len, reverse=True)
+    if not names:
+        return expr
+    parts = re.split(r"(`[^`]*`)", expr)                 # odd parts are already quoted
+    pat = re.compile("|".join(rf"(?<![\w`.-]){re.escape(n)}(?![\w`-])" for n in names))
+    return "".join(x if i % 2 else pat.sub(lambda m: f"`{m[0]}`", x) for i, x in enumerate(parts))
+
+
+def query(df, where):
+    try:
+        return df.query(quoted(where, df.columns), engine="python")
+    except Exception as e:
+        die(f"-w {where!r}: {e}")
+
+
 def add_columns(df, exprs):
     """New columns from expressions over the others: "gap = b - a; ratio = gpt / claude"."""
     for e in (x.strip() for x in (exprs or "").split(";")):
@@ -480,7 +499,7 @@ def add_columns(df, exprs):
         if "=" not in e:
             die(f"-e {e!r}: write name = expression")
         try:
-            df = df.eval(e, engine="python")
+            df = df.eval(quoted(e, df.columns), engine="python")
         except Exception as err:
             die(f"-e {e!r}: {err}")
     return df
@@ -494,7 +513,7 @@ def _numeric(s):
     return s
 
 
-AGG1 = {"mean", "median", "sum", "min", "max", "std", "nunique", "first", "last", "count"}
+AGG1 = {"mean", "median", "sum", "min", "max", "std", "ci95", "nunique", "first", "last", "count"}
 AGG2 = {"corr", "spearman"}
 
 
@@ -517,7 +536,6 @@ def _aggregates(spec_, df):
 
 
 def _apply(g, aggs):
-    import pandas as pd
     row = {}
     for name, fn, args in aggs:
         if fn == "count":
@@ -526,10 +544,15 @@ def _apply(g, aggs):
             x, y = _numeric(g[args[0]]), _numeric(g[args[1]])
             ok = x.notna() & y.notna()
             row[name] = x[ok].corr(y[ok], method="spearman" if fn == "spearman" else "pearson") if ok.sum() > 1 else None
+        elif fn == "ci95":                                # half-width of the t-based 95% interval of the mean
+            from scipy.stats import t as student
+            x = _numeric(g[args[0]]).dropna(); n = len(x)
+            row[name] = float(student.ppf(0.975, n - 1) * x.std() / n ** 0.5) if n > 1 else None
         else:
             col = g[args[0]]
-            row[name] = getattr(col if fn in ("nunique", "first", "last") else _numeric(col), fn)()
-    return pd.Series(row)
+            v = getattr(col if fn in ("nunique", "first", "last") else _numeric(col), fn)()
+            row[name] = v.item() if hasattr(v, "item") else v
+    return row
 
 
 def group(inp, opts):
@@ -537,19 +560,17 @@ def group(inp, opts):
     import pandas as pd
     df = add_columns(read_table(inp), opts.get("-e"))
     if opts.get("-w"):
-        try:
-            df = df.query(opts["-w"], engine="python")
-        except Exception as e:
-            die(f"-w {opts['-w']!r}: {e}")
+        df = query(df, opts["-w"])
     keys = [c.strip() for c in (opts.get("-g") or "").split(",") if c.strip()]
     pivot = (opts.get("-p") or "").strip()
     _columns(df, keys + ([pivot] if pivot else []))
     aggs = _aggregates(opts.get("-a"), df)
     by = keys + ([pivot] if pivot else [])
-    if by:
-        out = df.groupby(by, dropna=False, sort=True).apply(_apply, aggs, include_groups=False).reset_index()
+    if by:                                               # plain rows keep each aggregate's own type (a count stays whole)
+        out = pd.DataFrame([{**dict(zip(by, k if isinstance(k, tuple) else (k,))), **_apply(g, aggs)}
+                            for k, g in df.groupby(by, dropna=False, sort=True)])
     else:
-        out = _apply(df, aggs).to_frame().T
+        out = pd.DataFrame([_apply(df, aggs)])
     if pivot:
         names = [a[0] for a in aggs]
         out = out.pivot_table(index=keys or None, columns=pivot, values=names, aggfunc="first", dropna=False)
@@ -614,10 +635,7 @@ def rows(inp, opts):
     """The rows of a table that meet a condition, sorted, with chosen and computed columns: a queue to work through."""
     df = add_columns(read_table(inp), opts.get("-e")); total = len(df)
     if opts.get("-w"):
-        try:
-            df = df.query(opts["-w"], engine="python")
-        except Exception as e:
-            die(f"-w {opts['-w']!r}: {e}")
+        df = query(df, opts["-w"])
     if opts.get("-s"):
         c = opts["-s"].lstrip("+")
         if c not in df.columns:

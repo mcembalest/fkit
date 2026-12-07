@@ -4,7 +4,7 @@
 # returns: csv
 # group: tables
 # opt:  -g | Group by (columns) |
-# opt:  -a | Aggregates (count mean median sum min max std nunique first last corr spearman) | count
+# opt:  -a | Aggregates (count mean median sum min max std ci95 nunique first last corr spearman) | count
 # opt:  -p | Pivot: this key's values become columns |
 # opt:  -e | New columns first |
 # opt:  -w | Where (before grouping) |
