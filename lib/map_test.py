@@ -47,6 +47,12 @@ def test_rows_failures_and_cache():
     edited = {Path(r["file"]).name: r for r in run("-c", cmd, "-g", "*.txt", "-o", TMP / "c.csv", d)}
     assert all(r["cached"] == "False" for r in edited.values()) and edited["1.txt"]["key"] != by["1.txt"]["key"], edited
 
+    lib = TMP / "lib"; lib.mkdir(); (lib / "helper.sh").write_text("# v1\n")   # code the script uses, named with -d
+    first = run("-c", cmd, "-g", "1.txt", "-d", lib, "-o", TMP / "d.csv", d)
+    (lib / "helper.sh").write_text("# v2\n")
+    after = run("-c", cmd, "-g", "1.txt", "-d", lib, "-o", TMP / "e.csv", d)
+    assert after[0]["cached"] == "False" and after[0]["key"] != first[0]["key"], "a -d change reruns every file"
+
 
 def test_plain_text_output():
     d = TMP / "words"; d.mkdir()

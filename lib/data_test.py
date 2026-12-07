@@ -155,6 +155,8 @@ def test_paired_comparison_on_hyphenated_keys():
     wide = fk("group", "-g", "task", "-p", "run_id", "-a", "mean(r)", "-o", TMP / "pw.csv", t)
     gaps = fk("rows", "-e", "gap = r-1 - r-2", "-w", "gap == gap", "-o", TMP / "pg.csv", wide)
     s = pd.read_csv(fk("group", "-a", "n=count, D=mean(gap), h=ci95(gap)", "-o", TMP / "ps.csv", gaps))
+    picked = pd.read_csv(fk("group", "-w", "run_id in ['r-1']", "-g", "task", "-a", "v=first(r), w=last(r)", "-o", TMP / "pf.csv", t))
+    assert picked.v.tolist() == [1, 1, 0, 1, 1] and (picked.v == picked.w).all(), "a name inside quotes stays text"
     from scipy.stats import t as student
     assert s.n.tolist() == [5] and s.n.dtype.kind == "i" and s.D.iloc[0] == 0.2, s
     assert np.isclose(s.h.iloc[0], student.ppf(0.975, 4) * np.std([1, 0, -1, 1, 0], ddof=1) / 5 ** 0.5), s

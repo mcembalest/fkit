@@ -474,12 +474,12 @@ def _columns(df, names, what="column"):
 
 def quoted(expr, columns):
     """An expression with column names that are not identifiers (r-20261206-1939, gpt-6.2-sol) in backticks, as
-    pandas needs them; names already in backticks are left alone."""
+    pandas needs them; names already in backticks, and text inside string literals, are left alone."""
     import re
     names = sorted((str(c) for c in columns if not str(c).isidentifier()), key=len, reverse=True)
     if not names:
         return expr
-    parts = re.split(r"(`[^`]*`)", expr)                 # odd parts are already quoted
+    parts = re.split(r"(`[^`]*`|'[^']*'|\"[^\"]*\")", expr)     # odd parts: already quoted, or string literals
     pat = re.compile("|".join(rf"(?<![\w`.-]){re.escape(n)}(?![\w`-])" for n in names))
     return "".join(x if i % 2 else pat.sub(lambda m: f"`{m[0]}`", x) for i, x in enumerate(parts))
 
@@ -548,9 +548,13 @@ def _apply(g, aggs):
             from scipy.stats import t as student
             x = _numeric(g[args[0]]).dropna(); n = len(x)
             row[name] = float(student.ppf(0.975, n - 1) * x.std() / n ** 0.5) if n > 1 else None
+        elif fn in ("first", "last"):                     # the first or last recorded value
+            col = g[args[0]].dropna()
+            v = (col.iloc[0] if fn == "first" else col.iloc[-1]) if len(col) else None
+            row[name] = v.item() if hasattr(v, "item") else v
         else:
             col = g[args[0]]
-            v = getattr(col if fn in ("nunique", "first", "last") else _numeric(col), fn)()
+            v = getattr(col if fn == "nunique" else _numeric(col), fn)()
             row[name] = v.item() if hasattr(v, "item") else v
     return row
 

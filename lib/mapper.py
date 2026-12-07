@@ -10,7 +10,8 @@ the row: a JSON object becomes columns, anything else goes in `out`. A file that
 is a row with status error, its exit code and the end of its stderr; the other files go on.
 
 Each row is cached under $FK_CACHE/map by its key: the file's content and the command, where a file the command
-names (a script, a config) counts by its content. A rerun reads every unchanged file's row from the cache and runs
+names (a script, a config) counts by its content, as does each file or folder given with -d (code the script
+imports). A rerun reads every unchanged file's row from the cache and runs
 only new or changed ones. Failures are not cached.
 """
 import csv, hashlib, json, os, shlex, subprocess, sys, time
@@ -38,14 +39,17 @@ def file_sha(p: Path) -> str:
     return h.hexdigest()
 
 
-def command_sha(cmd: str) -> str:
-    """The command and the content of every existing file it names, so editing a script changes every key."""
-    named = []
-    for w in shlex.split(cmd):
+def command_sha(cmd: str, depends: str = "") -> str:
+    """The command and the content of every existing file it names, and of each file or folder in `depends` (code
+    the command imports), so editing any of them changes every key."""
+    named = [w for w in shlex.split(cmd) if w != "{}"] + [d.strip() for d in depends.split(",") if d.strip()]
+    parts = []
+    for w in named:
         p = Path(w).expanduser()
-        if w != "{}" and p.is_file():
-            named.append(f"{p.resolve()}={file_sha(p)}")
-    return sha(cmd, *sorted(named))
+        files = [p] if p.is_file() else sorted(x for x in p.rglob("*") if x.is_file() and not any(
+            q.startswith(".") or q == "__pycache__" for q in x.relative_to(p).parts)) if p.is_dir() else []
+        parts += [f"{f.resolve()}={file_sha(f)}" for f in files]
+    return sha(cmd, *sorted(parts))
 
 
 def one(path: Path, cmd: str, csha: str, timeout):
@@ -93,7 +97,7 @@ def map(inp, opts):  # noqa: A001 - named after the function
     files = sorted(p for p in folder.glob(opts.get("-g") or "*") if p.is_file() and not p.name.startswith("."))
     if not files:
         die(f"no files match {opts.get('-g') or '*'} in {folder}")
-    csha, timeout = command_sha(cmd), num(opts, "-t")
+    csha, timeout = command_sha(cmd, opts.get("-d") or ""), num(opts, "-t")
     t0 = time.time()
     with ThreadPoolExecutor(num(opts, "-j", int) or os.cpu_count()) as ex:
         rows = list(ex.map(lambda p: one(p, cmd, csha, timeout), files))
