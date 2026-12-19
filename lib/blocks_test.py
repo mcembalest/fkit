@@ -76,6 +76,17 @@ def test_typed_blocks_and_scripts():
             ex.write_text("".join(l for l in ex.read_text().splitlines(True) if "zz-test-plot" not in l))
 
 
+
+def test_programs_and_cd_folders_are_not_inputs():
+    sub, py = TMP / "sub", TMP / "bin/python3.11"
+    sub.mkdir(); py.parent.mkdir(); py.write_text(""); py.chmod(0o755)
+    (sub / "t.csv").write_text("a\n1\n")
+    block(f"cd {sub} && {py} -c 'x' t.csv > t2.csv", lambda: (sub / "t2.csv").write_text("a\n"))
+    done, _ = blocks.read_new()
+    assert blocks.sig(done[-1]) == "csv -> csv", done[-1]
+
+
 if __name__ == "__main__":
     test_typed_blocks_and_scripts()
+    test_programs_and_cd_folders_are_not_inputs()
     print("blocks: ok")

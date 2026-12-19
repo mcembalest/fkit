@@ -124,6 +124,33 @@ $ fk feed
 
 <img src="docs/log.png" width="480">
 
+## Every block
+
+Every Bash block an agent ran, read from its session transcripts: no setup, and it covers what ran before fkit.
+A block is typed by the files it read and made. Programs it ran (python3.11, bash) and folders it only `cd`'d into
+are not inputs.
+
+```
+$ fk block vBLjzGEt
+block vBLjzGEt  code/py|csv -> csv  session 1ee44242   ~
+2026-12-19 05:36:50 0s exit 0 Run the script again on its output
+cd /tmp/fkdemo && uv run --no-project python top.py top.csv sales > top1.csv
+  input  code/py    /private/tmp/fkdemo/top.py
+  input  csv        /private/tmp/fkdemo/top.csv
+  output csv        /private/tmp/fkdemo/top1.csv
+
+$ fk why /tmp/fkdemo/top1.csv
+top1.csv  ←  block vBLjzGEt (1ee4 ~): cd /tmp/fkdemo && uv run --no-project python top.py top.csv sales > t…
+   top.py  ←  block cLaxid2u (1ee4 ~): mkdir -p /tmp/fkdemo && cd /tmp/fkdemo && printf 'region,month,sales\…
+   top.csv  ←  block Hn6SPFiH (1ee4 ~): cd /tmp/fkdemo && uv run --no-project python top.py sales.csv sales >…
+      sales.csv  ←  block cLaxid2u (1ee4 ~): mkdir -p /tmp/fkdemo && cd /tmp/fkdemo && printf 'region,month,sales\…
+      top.py  ←  block cLaxid2u (1ee4 ~): mkdir -p /tmp/fkdemo && cd /tmp/fkdemo && printf 'region,month,sales\…
+
+# scripts a block wrote and later blocks ran, in no repository; fk keep SCRIPT NAME makes one a function
+$ fk scripts | grep fkdemo
+   2 runs   2 different  csv -> csv              37s ago  /private/tmp/fkdemo/top.py
+```
+
 ## Triage an inbox
 
 Banking77: 13,083 bank-customer messages, each labelled by a person with one of 77 intents.

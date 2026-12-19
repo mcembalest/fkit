@@ -13,7 +13,8 @@
 
 A block is one Bash command from a Claude Code session or subagent (~/.claude/projects). It is read
 from the transcript, so it needs no setup and covers what ran before fkit did. Its inputs are the
-files it names that existed before it started; its outputs are the files it names (in the command,
+files it names that existed before it started, less programs (python3.11, bash) and folders it only cd'd
+into; its outputs are the files it names (in the command,
 after > or -o, or in what it printed) that it wrote while it ran. Each is typed as fk types paths
 (csv, parquet, json, image, video, dataset, model, folder, file), so a block has a signature:
 `csv|json -> image`.
@@ -38,6 +39,8 @@ SKIP = re.compile("|".join(f"(?:{p})" for p in _pats) if _pats else r"(?!)", re.
 TYPES = {"csv": "csv", "tsv": "csv", "parquet": "parquet", "json": "json", "jsonl": "jsonl", "npz": "dataset",
          "model": "model", "md": "text/md", "txt": "text/txt", "html": "html", "pdf": "pdf", "py": "code/py",
          "ts": "code/ts", "sh": "code/sh", "tex": "tex", "svg": "image", "gif": "image/gif"}
+TYPES |= {e: f"code/{e}" for e in ("js", "rs", "go", "c", "cc", "cpp", "h", "java", "swift", "zig", "tla", "tf")}
+TYPES |= {"toml": "config", "yaml": "config", "yml": "config", "log": "text/log"}
 TYPES |= {e: "image" for e in ("png", "jpg", "jpeg", "webp", "heic")} | {e: "video" for e in ("mp4", "mov", "m4v", "mkv", "webm")}
 
 
@@ -82,13 +85,39 @@ def resolve(w: str, cwd: str):
         return None
 
 
+CD = re.compile(r"(?:^|[;&|(]\s*|\n\s*)cd\s+['\"]?([^\s'\";&|)]+)")
+
+
+def program(p: Path) -> bool:
+    """An executable with no data type (python3.11, /bin/bash, a built binary): what ran, not what was read."""
+    return p.is_file() and os.access(p, os.X_OK) and ftype(p) == "file"
+
+
+def dirs(r: dict) -> list[Path]:
+    """The folders a block ran in: its cwd and every folder it cd'd into."""
+    return [Path(r["cwd"]).resolve()] + [q for w in CD.findall(r["command"]) if (q := resolve(w, r["cwd"])) and q.is_dir()]
+
+
+def clean(r: dict) -> dict:
+    """Drop inputs that are not data: programs, and folders the block only changed into."""
+    cds = {q for w in CD.findall(r["command"]) if (q := resolve(w, r["cwd"]))}
+    rest = CD.sub(" ", r["command"])
+    for k in list(r.get("inputs", {})):
+        q = Path(k)
+        if program(q) or q in cds and k not in rest and os.path.relpath(k, r["cwd"]) not in rest:
+            del r["inputs"][k]
+    return r
+
+
 def typed(r: dict) -> dict:
     """Fill a finished block's inputs and outputs from the files it names, as they are on disk now."""
     words, writes = candidates(r["command"], r.pop("out", ""))
     ins, outs = {}, {}
-    w_paths = {resolve(w, r["cwd"]) for w in writes} - {None}
+    bases = [str(d) for d in dirs(r)]
+    find = lambda w: next((q for b in reversed(bases) if (q := resolve(w, b))), None)   # relative to the latest cd first
+    w_paths = {find(w) for w in writes} - {None}
     for w in words:
-        p = resolve(w, r["cwd"])
+        p = find(w)
         if p is None or (p.is_dir() and p not in w_paths and len(list(p.parts)) < 4):
             continue
         try:
@@ -104,7 +133,7 @@ def typed(r: dict) -> dict:
     for o in outs:
         ins.pop(o, None)
     r["inputs"], r["outputs"] = ins, outs
-    return r
+    return clean(r)
 
 
 def fk_names():
@@ -176,7 +205,7 @@ def read_new():
             fh.write("".join(json.dumps(r) + "\n" for r in new))
     offs["_pending"] = {k: v for k, v in pending.items() if time.time() - v["start"] < 86400}
     OFFSETS.write_text(json.dumps(offs))
-    done = sorted((json.loads(l) for l in CACHE.read_text().splitlines()), key=lambda r: r["end"]) if CACHE.exists() else []
+    done = sorted((clean(json.loads(l)) for l in CACHE.read_text().splitlines()), key=lambda r: r["end"]) if CACHE.exists() else []
     return done, list(offs["_pending"].values())
 
 
@@ -216,7 +245,7 @@ def scripts(done):
     out = []
     for p, m in made.items():
         name = Path(p).name
-        runs = [b for b in done if b["end"] > m["end"] and (p in b["command"] or name in b["command"] and Path(b["cwd"]) == Path(p).parent)
+        runs = [b for b in done if b["end"] > m["end"] and p not in b["outputs"] and (p in b["command"] or name in b["command"] and Path(p).parent in dirs(b))
                 and re.search(re.escape(name) + r"(?![\w.])", re.sub(r"<<-?\s*'?(\w+)'?.*?\n\1\b", "", b["command"], flags=re.S))]
         if not runs:
             continue
@@ -297,6 +326,11 @@ def rel(p, base):
     return os.path.relpath(p, base) if p.startswith(base + os.sep) else "~" + p[len(home):] if p.startswith(home) else p
 
 
+def place(cwd):
+    """A block's folder by its name; the home folder as ~."""
+    return "~" if Path(cwd) == Path.home() else Path(cwd).name
+
+
 def one_line(cmd, w):
     c = " ".join(l.strip() for l in cmd.strip().splitlines() if l.strip() and not l.strip().startswith("#"))
     return c if len(c) <= w else c[:w - 1] + "…"
@@ -328,9 +362,9 @@ def main(cmd="list", *a):
             st = "block" if not r["status"] else "failed"
             outs = list(r["outputs"])
             o = f"→ {rel(outs[0], r['cwd'])}" + (f" +{len(outs) - 1}" if len(outs) > 1 else "") if outs else ""
-            print(f"{st:<7} {r['id']}  {one_line(r['command'], 40):<40}  {r['session'][:4]} {Path(r['cwd']).name:<12} {r['end'] - r['start']:>5.0f}s  {o}")
+            print(f"{st:<7} {r['id']}  {one_line(r['command'], 40):<40}  {r['session'][:4]} {place(r['cwd']):<12} {r['end'] - r['start']:>5.0f}s  {o}")
         for r in now:
-            print(f"running {r['id']}  {one_line(r['command'], 40):<40}  {r['session'][:4]} {Path(r['cwd']).name:<12} {ago(r['start']):>6}")
+            print(f"running {r['id']}  {one_line(r['command'], 40):<40}  {r['session'][:4]} {place(r['cwd']):<12} {ago(r['start']):>6}")
     elif cmd == "scripts":
         rows = scripts(done)
         print(f"{len(rows)} scripts written by blocks and run again, in no repository")
@@ -348,7 +382,7 @@ def main(cmd="list", *a):
             b = next((r for r in reversed(done) if p in r["outputs"]), None)
             if b is None or depth > 6:
                 return False
-            print(f"{pre}{Path(p).name}  ←  block {b['id']} ({b['session'][:4]} {Path(b['cwd']).name}): {one_line(b['command'], 70)}")
+            print(f"{pre}{Path(p).name}  ←  block {b['id']} ({b['session'][:4]} {place(b['cwd'])}): {one_line(b['command'], 70)}")
             for q in b["inputs"]:
                 if not show(q, pre + "   ", depth + 1):
                     print(f"{pre}   {Path(q).name}")
@@ -358,7 +392,7 @@ def main(cmd="list", *a):
     elif cmd == "show":
         want = a[0] if a else sys.exit("usage: fk block ID")
         r = next((r for r in reversed(done + pend) if r["id"].endswith(want)), None) or sys.exit(f"no block {want}")
-        print(f"block {r['id']}  {sig(r) if 'inputs' in r else 'running'}  session {r['session']} {r.get('agent', '')}  {r['cwd']}")
+        print(f"block {r['id']}  {sig(r) if 'inputs' in r else 'running'}  session {r['session']} {r.get('agent', '')}  {rel(r['cwd'], '/')}")
         print(datetime.fromtimestamp(r["start"]).strftime("%Y-%m-%d %H:%M:%S"), f"{r.get('end', time.time()) - r['start']:.0f}s",
               "exit " + str(r.get("status", "?")), (r.get("what") or ""))
         print(r["command"])
