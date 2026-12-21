@@ -25,31 +25,96 @@ typed folder/X (leaderboard's folder/metrics) descends from the earlier calls th
 into it.
 """
 from datetime import datetime
-import csv, hashlib, html, json, os, re, subprocess, sys, time
+import ast, csv, hashlib, html, json, os, re, sqlite3, subprocess, sys, time
 from pathlib import Path
 
 CALLS = Path(os.environ.get("FK_CALLS", Path.home() / ".local/state/fkit/calls.jsonl"))
 RUNNING = CALLS.with_name("running")       # one note per call in progress, named by fk's pid
-HASHES = CALLS.with_name("hashes.json")      # (path, size, mtime) -> content hash, so nothing is hashed twice
+HASHES_DB = CALLS.with_name("hashes.sqlite")  # (path, size, mtime_ns) -> sha256 in SQLite WAL (safe across parallel agents)
+
+
+class HashCache:
+    """Concurrency-safe content-hash memo backed by SQLite WAL; buffers new inserts until flush()."""
+    def __init__(self, db_path: Path):
+        self.db_path = db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(db_path), timeout=10.0)
+        self._conn.execute("PRAGMA busy_timeout=10000")
+        for attempt in range(5):
+            try:
+                if self._conn.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+                    self._conn.execute("PRAGMA journal_mode=WAL")
+                self._conn.execute("PRAGMA synchronous=NORMAL")
+                self._conn.execute(
+                    "CREATE TABLE IF NOT EXISTS hashes ("
+                    "path TEXT NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, sha TEXT NOT NULL, "
+                    "PRIMARY KEY (path, size, mtime_ns))"
+                )
+                self._conn.commit()
+                break
+            except sqlite3.OperationalError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+        self._mem = {}
+        self._dirty = []
+
+    def get(self, p: str, size: int, mtime_ns: int):
+        key = (p, size, mtime_ns)
+        if key in self._mem:
+            return self._mem[key]
+        row = self._conn.execute(
+            "SELECT sha FROM hashes WHERE path = ? AND size = ? AND mtime_ns = ?", key
+        ).fetchone()
+        if row:
+            self._mem[key] = row[0]
+            return row[0]
+        return None
+
+    def put(self, p: str, size: int, mtime_ns: int, sha: str):
+        key = (p, size, mtime_ns)
+        self._mem[key] = sha
+        self._dirty.append((p, size, mtime_ns, sha))
+
+    def flush(self):
+        if self._dirty:
+            with self._conn:
+                self._conn.executemany(
+                    "INSERT OR IGNORE INTO hashes (path, size, mtime_ns, sha) VALUES (?, ?, ?, ?)",
+                    self._dirty,
+                )
+            self._dirty.clear()
+
+    def close(self):
+        self.flush()
+        self._conn.close()
 
 
 def load_hashes():
-    try:
-        return json.loads(HASHES.read_text())
-    except (OSError, ValueError):
-        return {}
+    return HashCache(HASHES_DB)
 
 
 def file_hash(p: Path, memo):
     st = p.stat()
-    k = f"{p}|{st.st_size}|{st.st_mtime_ns}"
-    if k not in memo:
-        h = hashlib.sha256()
-        with open(p, "rb") as f:
-            for b in iter(lambda: f.read(1 << 20), b""):
-                h.update(b)
-        memo[k] = h.hexdigest()
-    return memo[k]
+    key = (str(p), st.st_size, st.st_mtime_ns)
+    if isinstance(memo, HashCache):
+        hit = memo.get(*key)
+        if hit is not None:
+            return hit
+    else:
+        sk = f"{p}|{st.st_size}|{st.st_mtime_ns}"
+        if sk in memo:
+            return memo[sk]
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    digest = h.hexdigest()
+    if isinstance(memo, HashCache):
+        memo.put(*key, digest)
+    else:
+        memo[f"{p}|{st.st_size}|{st.st_mtime_ns}"] = digest
+    return digest
 
 
 def content_hash(p: Path, memo):
@@ -99,15 +164,62 @@ def record(fn_file, status, start, inp, input_type, returns, outputs_file, *opts
     CALLS.parent.mkdir(parents=True, exist_ok=True)
     with open(CALLS, "a") as f:
         f.write(json.dumps(rec) + "\n")
-    HASHES.write_text(json.dumps(memo))
+    memo.close()
     if os.environ.get("FK_PID"):
         for ext in (".json", ".ended"):
             (RUNNING / f"{os.environ['FK_PID']}{ext}").unlink(missing_ok=True)
 
 
+LIB_REF = re.compile(r"lib/([\w.-]+\.(?:py|ts|sh))")
+TS_IMPORT = re.compile(r"""from\s+["']\./([\w.-]+\.ts)["']""")
+
+
+def _lib_deps(fn: Path, home: Path):
+    """Transitive dependency closure of `fn` inside `home/lib` (plus `fn` and `fk` itself), so editing an
+    unrelated helper in lib/ never invalidates cached calls of other functions."""
+    lib_dir = home / "lib"
+    seen = set()
+    queue = [fn.resolve()]
+    deps = []
+    if (home / "fk").is_file():
+        deps.append((home / "fk").resolve())
+    while queue:
+        cur = queue.pop()
+        if cur in seen or not cur.is_file():
+            continue
+        seen.add(cur)
+        deps.append(cur)
+        try:
+            text = cur.read_text(errors="replace")
+        except OSError:
+            continue
+        for name in LIB_REF.findall(text):
+            cand = (lib_dir / name).resolve()
+            if cand.is_file() and cand not in seen:
+                queue.append(cand)
+        if cur.suffix == ".py":
+            try:
+                tree = ast.parse(text)
+                for node in ast.walk(tree):
+                    mods = ([a.name.split(".")[0] for a in node.names] if isinstance(node, ast.Import)
+                            else ([node.module.split(".")[0]] if isinstance(node, ast.ImportFrom) and node.module else []))
+                    for mod in mods:
+                        cand = (lib_dir / f"{mod}.py").resolve()
+                        if cand.is_file() and cand not in seen:
+                            queue.append(cand)
+            except SyntaxError:
+                pass
+        elif cur.suffix == ".ts":
+            for name in TS_IMPORT.findall(text):
+                cand = (lib_dir / name).resolve()
+                if cand.is_file() and cand not in seen:
+                    queue.append(cand)
+    return sorted(set(deps))
+
+
 def code_hash(fn: Path, memo):
     home = Path(__file__).resolve().parent.parent
-    files = [fn, home / "fk"] + sorted(f for f in (home / "lib").iterdir() if f.suffix in (".py", ".ts", ".sh"))
+    files = _lib_deps(fn, home)
     return hashlib.sha256("".join(file_hash(f, memo) for f in files if f.is_file()).encode()).hexdigest()[:16]
 
 
@@ -169,7 +281,7 @@ def ago(t):
 def begin(fn_file, pid, inp, *opts):
     memo = load_hashes(); fn = Path(fn_file)
     key = call_key(fn, inp, opts, memo)
-    HASHES.write_text(json.dumps(memo))
+    memo.flush()
     fresh = os.environ.get("FK_FRESH") == "1"
     note = {"pid": int(pid), "start": time.time(), "fn": fn.stem, "opts": list(opts), "input": str(Path(inp).resolve()) if inp and Path(inp).exists() else inp,
             "cwd": os.getcwd(), "key": key, "caller": caller(), "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")[:8]}
@@ -350,7 +462,7 @@ def why(path):
     if i is None:
         sys.exit(f"no recorded call made {path}")
     show(p, i, "", True, top=True)
-    HASHES.write_text(json.dumps(memo))
+    memo.close()
 
 
 # ---- history from before calls were recorded ----------------------------------------------------
