@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 export type Opt = { flag: string; label: string; default: string; choices?: string[]; pick?: "folder" | "file" };
 export type Flag = { flag: string; label: string };
-export type Fn = { name: string; desc: string; input: string; from?: string; old?: string; returns: string; opts: Opt[]; flags: Flag[] };
+export type Fn = { name: string; desc: string; input: string; from?: string; old?: string; returns: string; effect?: string; opts: Opt[]; flags: Flag[] };
 
 export const FUNCTIONS = join(import.meta.dir, "..", "functions");
 
@@ -16,7 +16,7 @@ export function parseFunction(file: string, text: string): Fn {
       if (line.trim()) break;
       continue;
     }
-    const m = line.match(/^#\s*(desc|input|from|old|returns|opt|flag|dir|file):\s*(.*)$/);
+    const m = line.match(/^#\s*(desc|input|from|old|returns|effect|opt|flag|dir|file):\s*(.*)$/);
     if (!m) continue;
     const rest = m[2].trim();
     const p = rest.split("|").map((s) => s.trim());
@@ -25,6 +25,7 @@ export function parseFunction(file: string, text: string): Fn {
     else if (m[1] === "from") t.from = rest;
     else if (m[1] === "old") t.old = rest;
     else if (m[1] === "returns") t.returns = rest;
+    else if (m[1] === "effect") t.effect = rest;
     else if (m[1] === "opt") {
       const choices = (p[3] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
       t.opts.push({ flag: p[0], label: p[1] || p[0], default: p[2] ?? "", ...(choices.length && { choices }) });

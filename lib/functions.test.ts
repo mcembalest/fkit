@@ -1,6 +1,6 @@
 // bun test lib/   (or: fk verify) — every function's header is well formed.
 import { expect, test } from "bun:test";
-import { fits, loadFunctions, returned } from "./functions.ts";
+import { fits, loadFunctions, parseFunction, returned } from "./functions.ts";
 
 const fns = await loadFunctions();
 
@@ -33,4 +33,11 @@ test("types: a function may take several; returns same gives back what it was gi
   expect(fits("folder/chunks", "folder/chunks|video")).toBe(true);
   expect(returned({ returns: "same" } as any, "csv")).toBe("csv");
   expect(returned({ returns: "folder/chunks/same" } as any, "video")).toBe("folder/chunks/video");
+});
+
+test("effect header: parses optional # effect: tag", () => {
+  const f = parseFunction("net.sh", "#!/usr/bin/env bash\n# input: file\n# returns: json\n# effect: network\n");
+  expect(f.effect).toBe("network");
+  const g = parseFunction("pure.sh", "#!/usr/bin/env bash\n# input: file\n# returns: json\n");
+  expect(g.effect).toBeUndefined();
 });

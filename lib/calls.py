@@ -223,8 +223,29 @@ def code_hash(fn: Path, memo):
     return hashlib.sha256("".join(file_hash(f, memo) for f in files if f.is_file()).encode()).hexdigest()[:16]
 
 
+EFFECT_HDR = re.compile(r"^#\s*effect:\s*(\S+)", re.I)
+
+
+def fn_effect(fn: Path) -> str:
+    """Header `# effect: pure | network | mutates | nondet` (defaults to pure when omitted)."""
+    try:
+        for line in fn.read_text(errors="replace").splitlines():
+            if not line.startswith("#"):
+                if line.strip():
+                    break
+                continue
+            m = EFFECT_HDR.match(line)
+            if m:
+                return m.group(1).lower()
+    except OSError:
+        pass
+    return "pure"
+
+
 def call_key(fn: Path, inp, opts, memo):
-    """The same-call key, or None when the input is not a file (text, a folder): such calls are never reused."""
+    """The same-call key, or None when the input is not a file or the function declares a non-pure effect."""
+    if fn_effect(fn) != "pure":
+        return None
     src = Path(inp)
     if not inp or not src.is_file():
         return None

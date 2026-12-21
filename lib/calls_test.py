@@ -54,8 +54,30 @@ def test_scoped_code_hash():
         assert "unrelated.py" not in deps, f"unrelated module leaked into deps: {deps}"
 
 
+def test_effect_header_gates_memoization():
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        inp = root / "in.csv"
+        inp.write_text("a,b\n1,2\n")
+        pure_fn = root / "pure.sh"
+        pure_fn.write_text("#!/usr/bin/env bash\n# input: csv\n# returns: csv\n# effect: pure\n")
+        default_fn = root / "def.sh"
+        default_fn.write_text("#!/usr/bin/env bash\n# input: csv\n# returns: csv\n")
+        nondet_fn = root / "net.sh"
+        nondet_fn.write_text("#!/usr/bin/env bash\n# input: csv\n# returns: csv\n# effect: network\n")
+        mut_fn = root / "mut.sh"
+        mut_fn.write_text("#!/usr/bin/env bash\n# input: csv\n# returns: csv\n# effect: mutates\n")
+        memo = {}
+        assert calls.call_key(pure_fn, str(inp), (), memo) is not None
+        assert calls.call_key(default_fn, str(inp), (), memo) is not None
+        assert calls.call_key(nondet_fn, str(inp), (), memo) is None
+        assert calls.call_key(mut_fn, str(inp), (), memo) is None
+
+
 if __name__ == "__main__":
     test_wal_concurrent_writes()
     print("pass  test_wal_concurrent_writes")
     test_scoped_code_hash()
     print("pass  test_scoped_code_hash")
+    test_effect_header_gates_memoization()
+    print("pass  test_effect_header_gates_memoization")
