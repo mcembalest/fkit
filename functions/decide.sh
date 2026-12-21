@@ -9,7 +9,7 @@
 # opt:  -n | No means |
 # opt:  -c | Choices, comma-separated (none: yes/no) |
 # opt:  -s | Columns to read (CSV; default all but id) |
-# opt:  -m | Model | auto | auto,jev,luna,claude
-# opt:  -b | Pieces per call (jev, claude; jev 1 = a call per piece) | 40
+# opt:  -m | Model | auto | auto,jev,gemini,luna,claude
+# opt:  -b | Pieces per call (jev, gemini, claude; 1 = a call per piece) | 40
 # file: -o | Save to
 exec "$(dirname "$0")/../lib/judge.py" "$0" "$@"

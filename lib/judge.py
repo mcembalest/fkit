@@ -14,15 +14,18 @@ decide: a decision ("System One") model answers typed questions about each piece
         first with a key):
           jev     TypeSafe  POST https://api.typesafe.ai/v1/systemone
                   key: TYPESAFE_API_KEY, or a login-Keychain item of that name
+          gemini  Google    POST https://generativelanguage.googleapis.com/v1beta/decisions (gemini-decision-2)
+                  key: GEMINI_API_KEY, or a login-Keychain item (FK_GEMINI_KEYCHAIN / GEMINI_API_KEY / gemini-api)
+                  supports text, CSV, and multimodal image/PDF files ($0.10/1M input, $0 output)
           luna    OpenAI    POST https://api.openai.com/v1/decisions    OPENAI_API_KEY
           claude  the claude CLI, many pieces per call (no probabilities)
 ask:    a fresh language model reads each piece and answers a question in one line (claude CLI).
 
 Pieces: a CSV's rows (id = an "id" column, else the row number), a file's lines, or a chunks
-folder's text files. Both write a CSV (id, answer[, confidence]) and print a short view of it
+folder's text files (or image/PDF files for gemini). Both write a CSV (id, answer[, confidence]) and print a short view of it
 to stderr: the counts for decide, the first answers for ask. Usage goes beside the CSV as JSON.
 """
-import csv, io, json, os, subprocess, sys, time, urllib.error, urllib.request
+import base64, csv, io, json, os, subprocess, sys, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -33,6 +36,8 @@ from cli import die, log, num, atomic, out_path
 MAX_CHARS = 4000            # per piece, sent to a model
 WORKERS = 8
 YES, NO = 0.7, 0.3          # a yes/no probability above YES reads as yes, below NO as no
+GEMINI_DECISION_USD_PER_TOKEN = 0.10e-6
+MEDIA_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".pdf": "application/pdf"}
 
 
 def typesafe_key():
@@ -45,21 +50,45 @@ def typesafe_key():
     return k
 
 
+def gemini_key():
+    k = os.environ.get("GEMINI_API_KEY")
+    if not k and sys.platform == "darwin":
+        names = [n for n in (os.environ.get("FK_GEMINI_KEYCHAIN"), "GEMINI_API_KEY", "gemini-api") if n]
+        for name in names:
+            r = subprocess.run(["security", "find-generic-password", "-s", name, "-w"], capture_output=True, text=True)
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.strip()
+    return k
+
+
+def media_part(p: Path):
+    mime = MEDIA_MIME.get(p.suffix.lower())
+    if not mime:
+        return None
+    kind = "document" if mime == "application/pdf" else "image"
+    return {"type": kind, "data": base64.b64encode(p.read_bytes()).decode("ascii"), "mime_type": mime}
+
+
 # ---- pieces ------------------------------------------------------------------------------
-def pieces(inp, cols=""):
+def pieces(inp, cols="", allow_media=False):
     """(id, text, state) per piece. cols: for a CSV, the columns the model reads (default: all but id)."""
     p = Path(inp).expanduser()
     if p.is_dir():
         files = sorted(f for f in p.iterdir() if f.is_file() and not f.name.startswith("."))
         out = []
         for f in files:
+            if allow_media and (part := media_part(f)):
+                out.append((f.name, f.name, {"_media": part, "file": f.name}))
+                continue
             try:
                 t = f.read_text(); out.append((f.name, t, {"text": t}))
             except UnicodeDecodeError:
-                die(f"{f.name} is not text: decide and ask read text pieces")
+                die(f"{f.name} is not text: decide and ask read text pieces (use -m gemini for images/PDFs)")
         return out
     if not p.is_file():
         die(f"no such file or folder: {p}")
+    if allow_media and (part := media_part(p)):
+        return [(p.name, p.name, {"_media": part, "file": p.name})]
     if p.suffix.lower() in (".csv", ".tsv"):
         rows = list(csv.DictReader(io.StringIO(p.read_text()), dialect=csv.excel_tab if p.suffix.lower() == ".tsv" else csv.excel))
         key = next((k for k in (rows[0].keys() if rows else []) if k.lower() == "id"), None)
@@ -96,9 +125,13 @@ def write_csv(path: Path, header, rows):
 
 
 # ---- backends ----------------------------------------------------------------------------
-def post(url, key, body, extra=None):
-    req = urllib.request.Request(url, json.dumps(body).encode(), {"Authorization": f"Bearer {key}",
-                                 "Content-Type": "application/json", **(extra or {})})
+def post(url, key, body, extra=None, auth_header="Authorization"):
+    headers = {"Content-Type": "application/json", **(extra or {})}
+    if auth_header == "Authorization":
+        headers["Authorization"] = f"Bearer {key}"
+    elif auth_header:
+        headers[auth_header] = key
+    req = urllib.request.Request(url, json.dumps(body).encode(), headers)
     for attempt in range(6):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
@@ -151,6 +184,60 @@ def jev(items, ask_, usage, per=1):
     # a Choice is gated on its chosen option's probability (TypeSafe: confidence adds nothing for a fixed set)
     pick = lambda a: a["noul"] if a["type"] == "noul" else (a["choice"], a.get("probabilities", {}).get(a["choice"]))
     return [pick(a["q"]) for a in jev_all(items, {"q": ask_}, usage, per)]
+
+
+def _gemini_q(q):
+    """Adapt TypeSafe-format question dict to Google Decisions API (`noul` carries criteria in instructions)."""
+    if q.get("type") == "noul":
+        crit = q.get("criteria") or {}
+        extra = [f"True means: {crit['true']}" for _ in (1,) if crit.get("true")] + [f"False means: {crit['false']}" for _ in (1,) if crit.get("false")]
+        inst = q["instructions"] + ("\n\n" + "\n".join(extra) if extra else "")
+        return {"type": "noul", "instructions": inst}
+    return {k: v for k, v in q.items() if k in ("type", "instructions", "criteria")}
+
+
+def gemini_all(items, questions, usage, per=1):
+    """Google Decisions API (`gemini-decision-2`, $0.10/1M input, $0 output, text or multimodal)."""
+    key = gemini_key()
+    model = os.environ.get("FK_GEMINI_DECISION_MODEL", "gemini-decision-2")
+    url = "https://generativelanguage.googleapis.com/v1beta/decisions"
+    gqs = {name: _gemini_q(q) for name, q in questions.items()}
+    has_media = any("_media" in it[2] for it in items)
+
+    def send(inp_payload, qs):
+        r = post(url, key, {"model": model, "input": inp_payload, "questions": qs}, auth_header="x-goog-api-key")
+        tok = r.get("usage", {}).get("total_input_tokens", 0)
+        usage["input_tokens"] += tok
+        usage["cost_usd"] = usage.get("cost_usd", 0.0) + tok * GEMINI_DECISION_USD_PER_TOKEN
+        usage["calls"] += 1
+        usage["model"] = model
+        return r["answers"]
+
+    if per <= 1 or has_media:
+        def one_item(it):
+            st = it[2]
+            if "_media" in st:
+                payload = [{"type": "text", "text": json.dumps({"file": st.get("file", it[0])})}, st["_media"]]
+            else:
+                payload = json.dumps(st)
+            return send(payload, gqs)
+        with ThreadPoolExecutor(WORKERS) as ex:
+            return list(ex.map(one_item, items))
+
+    groups = [items[i:i + per] for i in range(0, len(items), per)]
+    def one_group(group):
+        state = {f"piece_{n}": it[2]["text"] if list(it[2]) == ["text"] else it[2] for n, it in enumerate(group)}
+        qs = {f"{name}__{n}": {**q, "instructions": f"About piece_{n}: {q['instructions']}"}
+              for n in range(len(group)) for name, q in gqs.items()}
+        a = send(json.dumps(state), qs)
+        return [{name: a[f"{name}__{n}"] for name in questions} for n in range(len(group))]
+    with ThreadPoolExecutor(WORKERS) as ex:
+        return [x for part in ex.map(one_group, groups) for x in part]
+
+
+def gemini(items, ask_, usage, per=1):
+    pick = lambda a: a["noul"] if a["type"] == "noul" else (a["choice"], a.get("probabilities", {}).get(a["choice"]))
+    return [pick(a["q"]) for a in gemini_all(items, {"q": ask_}, usage, per)]
 
 
 def luna(items, ask_, usage):
@@ -225,42 +312,58 @@ def decide_many(inp, opts):
         die(f"-f needs a JSON file of questions: {e}")
     if not isinstance(questions, dict) or not questions:
         die('-f: expected {"name": {"type": "noul", "instructions": "..."}, ...}')
-    items = pieces(inp, opts.get("-s", ""))
+    backend = opts.get("-m", "auto")
+    if backend == "auto":
+        backend = "jev" if typesafe_key() else "gemini" if gemini_key() else "jev"
+    if backend == "jev" and not typesafe_key():
+        die("-f asks Jev, and there is no TypeSafe key: set TYPESAFE_API_KEY (or pass -m gemini with GEMINI_API_KEY)")
+    if backend == "gemini" and not gemini_key():
+        die("-f asks Gemini, and there is no Gemini key: set GEMINI_API_KEY or add it to the login Keychain")
+    if backend not in ("jev", "gemini"):
+        die(f"-f supports jev or gemini (got {backend})")
+    items = pieces(inp, opts.get("-s", ""), allow_media=(backend == "gemini"))
     if not items:
         die(f"no pieces in {inp}")
-    if not typesafe_key():
-        die("-f asks Jev, and there is no TypeSafe key: set TYPESAFE_API_KEY or add it to the login Keychain")
-    usage = {"input_tokens": 0, "calls": 0}
+    usage = {"input_tokens": 0, "cost_usd": 0.0, "calls": 0}
     if sys.stderr.isatty():
-        log(f"asking {len(questions)} questions about each of {len(items)} pieces with jev…")
+        log(f"asking {len(questions)} questions about each of {len(items)} pieces with {backend}…")
     t = time.time()
-    got = jev_all(items, questions, usage, max(1, int(num(opts, "-b") or 40) // len(questions)))
+    per = max(1, int(num(opts, "-b") or 40) // len(questions))
+    got = gemini_all(items, questions, usage, per) if backend == "gemini" else jev_all(items, questions, usage, per)
     header, rows = ["id"], []
     for name, q in questions.items():
-        header += [name] if q.get("type") == "noul" else [name, f"{name}_p"]
+        header += [name] if q.get("type") in ("noul", "score") else [name, f"{name}_p"]
     for it, ans in zip(items, got):
         row = [it[0]]
         for name, q in questions.items():
             a = ans[name]
-            row += [round(a["noul"], 4)] if a["type"] == "noul" else [a.get("choice"), round(a.get("probabilities", {}).get(a.get("choice"), 0), 4)]
+            if a["type"] == "noul":
+                row += [round(a["noul"], 4)]
+            elif a["type"] == "score":
+                row += [round(a["score"], 4)]
+            else:
+                row += [a.get("choice"), round(a.get("probabilities", {}).get(a.get("choice"), 0), 4)]
         rows.append(row)
     out = out_path(inp, opts, ".decide.csv")
     write_csv(out, *with_input(inp, header, rows))
-    log(spent(len(items), f"{len(questions)} questions", "jev", usage, time.time() - t))
+    log(spent(len(items), f"{len(questions)} questions", backend, usage, time.time() - t))
     for name, q in questions.items():                       # the view: clear yeses per yes/no question, top choices otherwise
         if q.get("type") == "noul":
             vals = [a[name]["noul"] for a in got]
             log(f"  {name}: yes {sum(v > YES for v in vals):,}  no {sum(v < NO for v in vals):,}  unsettled {sum(NO <= v <= YES for v in vals):,}")
+        elif q.get("type") == "score":
+            vals = [a[name]["score"] for a in got]
+            log(f"  {name}: mean {sum(vals) / len(vals):.2f}  min {min(vals):.2f}  max {max(vals):.2f}")
         else:
             log(f"  {name}: " + tally([a[name].get("choice") for a in got]))
     atomic(out.with_suffix(".json"), lambda p: p.write_text(json.dumps(
-        {"questions": questions, "backend": "jev", "pieces": len(items), "seconds": round(time.time() - t, 1), "usage": usage}, indent=2) + "\n"))
+        {"questions": questions, "backend": backend, "pieces": len(items), "seconds": round(time.time() - t, 1), "usage": usage}, indent=2) + "\n"))
     return out
 
 
 def spent(n, what, backend, usage, secs):
-    usd = usage.get("cost_usd") or usage.get("input_tokens", 0) * 0.042e-6 if backend == "jev" else usage.get("cost_usd", 0)
-    return f"{n:,} pieces × {what}, {backend}: {usage.get('calls', 0):,} calls, {secs:.0f} s" + (f", ${usd:.2f}" if usd else "")
+    usd = usage.get("cost_usd") or (usage.get("input_tokens", 0) * 0.042e-6 if backend == "jev" else 0)
+    return f"{n:,} pieces × {what}, {backend}: {usage.get('calls', 0):,} calls, {secs:.0f} s" + (f", ${usd:.2f}" if usd >= 0.005 else f", ${usd:.4f}" if usd > 0 else "")
 
 
 def tally(answers, top=4):
@@ -278,21 +381,24 @@ def decide(inp, opts):
     options = [o.strip() for o in opts["-c"].split(",") if o.strip()]
     if not q or len(options) == 1:
         die('needs a question, and either no choices (yes/no) or two or more: decide -q "Is this spam?" input')
-    items = pieces(inp, opts.get("-s", ""))
-    if not items:
-        die(f"no pieces in {inp}")
     backend = opts["-m"]
     if backend == "auto":
-        backend = "jev" if typesafe_key() else "luna" if os.environ.get("OPENAI_API_KEY") else "claude"
+        backend = "jev" if typesafe_key() else "gemini" if gemini_key() else "luna" if os.environ.get("OPENAI_API_KEY") else "claude"
     if backend == "jev" and not typesafe_key():
         die("no TypeSafe key: set TYPESAFE_API_KEY, or add it to the login Keychain: security add-generic-password -s TYPESAFE_API_KEY -a \"$USER\" -w")
+    if backend == "gemini" and not gemini_key():
+        die("no Gemini key: set GEMINI_API_KEY, or add it to the login Keychain: security add-generic-password -s GEMINI_API_KEY -a \"$USER\" -w")
+    items = pieces(inp, opts.get("-s", ""), allow_media=(backend == "gemini"))
+    if not items:
+        die(f"no pieces in {inp}")
     usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "calls": 0}
     if sys.stderr.isatty():
         log(f"deciding {len(items)} pieces with {backend}…")
     t = time.time()
     ask_ = question(q, options, opts["-y"], opts["-n"])
-    if backend in ("jev", "luna"):
-        got = jev(items, ask_, usage, int(num(opts, "-b") or 40)) if backend == "jev" else luna(items, ask_, usage)
+    if backend in ("jev", "gemini", "luna"):
+        per = int(num(opts, "-b") or 40)
+        got = jev(items, ask_, usage, per) if backend == "jev" else gemini(items, ask_, usage, per) if backend == "gemini" else luna(items, ask_, usage)
         if options:
             header, rows = ["id", "answer", "probability"], [(it[0], a, None if c is None else round(c, 4)) for it, (a, c) in zip(items, got)]
         else:
